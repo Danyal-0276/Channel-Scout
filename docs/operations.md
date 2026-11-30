@@ -42,7 +42,13 @@ After the manual smoke run succeeds, register the desired jobs from PowerShell 7
 .\scripts\register-jobs.ps1 -IncludeDiscoveryAndSync -IncludeDrafting
 ```
 
-The registration script does not register the sender. Run and verify sender dry-run manually first.
+The sender is an opt-in task. Use `scripts/register-jobs.ps1 -IncludeSending` to register it every 15 minutes. It skips work while dry-run or sender pause is active. Run and verify the sender dry run before enabling live delivery.
+
+`setup-sheets` adds Settings as the first tab. Edit the yellow value cells to change the sender sign-off, offer, call to action or job toggles. Individual search criteria remain on Keywords. Setting a job to No pauses that job at its next start. Existing drafts retain their review versions until a new draft is produced. Use `draft --refresh` to reconsider pending drafts when you change the outreach profile.
+
+### Install the approval dropdown
+
+As the owner of the workbook, open Extensions > Apps Script. Add the contents of `scripts/prepare_approvals.gs` as a script file, save, then reload the Sheet. Use ChannelScout > Prepare approval rows and authorize access to the current spreadsheet on the first run. Run that menu item when you want to bring new pending drafts into the protected Approvals tab. It creates Pending rows and leaves existing decisions intact. Review the draft in Leads and enter eligibility evidence before selecting **Yes, approved**. **No** and **Revoke** block the draft. You can also enter the Draft ID, Review Token and evidence directly on the protected tab, then type **Yes, approved**.
 
 ## Owner approval and sending
 

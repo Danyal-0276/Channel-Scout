@@ -47,7 +47,7 @@ def decisions(rows):
             continue
         token, decision, evidence = fields
         value = {"token": token, "evidence": evidence}
-        if (decision != "Approve" or not token or not 5 <= len(evidence) <= 1000
+        if (decision not in {"Approve", "Yes, approved"} or not token or not 5 <= len(evidence) <= 1000
                 or (draft_id in approved and approved[draft_id] != value)):
             blocked.add(draft_id)
         else:

@@ -165,7 +165,7 @@ def evidence_packet(description):
     return result
 
 
-def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_page):
+def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_page, *, sender_name=""):
     def contact(state):
         lead = state["lead"]
         description = lead["metadata"].get("description", "")
@@ -185,7 +185,8 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
         email, source = next(iter(found.items()))
         evidence = evidence_packet(description)
         previous = db.latest_draft(lead["id"])
-        key = fingerprint(lead["id"], email, offer, evidence, SYSTEM_PROMPT, primary.provider, primary.model,
+        profile = (offer, sender_name) if sender_name else offer
+        key = fingerprint(lead["id"], email, profile, evidence, SYSTEM_PROMPT, primary.provider, primary.model,
                           fallback.model if fallback else "")
         reviewed_key = fingerprint(lead["id"], email, evidence) + ":"
         unchanged = previous and (
@@ -221,6 +222,12 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
                 return {"status": "Needs Review"}
             if output.status == "abstain":
                 return {"status": "Needs Review"}
+            if sender_name:
+                output.body = f"{output.body.rstrip()}\n\n{sender_name}"
+                try:
+                    output = validate_draft(output.model_dump_json(), state["evidence"])
+                except ValueError:
+                    return {"status": "Needs Review"}
             return {"output": output.model_dump(), "provider": model.provider, "model": model.model,
                     "status": "Pending Approval"}
         return {"status": "Needs Review"}
@@ -249,8 +256,9 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
     return graph.compile()
 
 
-def run_drafting(db, primary, fallback, offer, approved_hosts, limit, report, refresh=False):
-    graph = drafting_graph(db, primary, fallback, offer, approved_hosts, datetime.now(timezone.utc))
+def run_drafting(db, primary, fallback, offer, approved_hosts, limit, report, refresh=False, *, sender_name=""):
+    graph = drafting_graph(db, primary, fallback, offer, approved_hosts, datetime.now(timezone.utc),
+                           sender_name=sender_name)
     for lead in db.drafting_queue(limit, refresh):
         result = graph.invoke({"lead": lead})
         for name, matches in (

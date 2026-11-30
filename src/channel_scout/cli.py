@@ -14,6 +14,7 @@ from .config import ConfigError, Settings
 from .db import Database
 from .domain import CHANNEL_ID, fingerprint, normalize_email, validate_draft
 from .integrations import ApiError, Gmail, GoogleToken, Model, Sheets, YouTube
+from .operator_settings import draft_profile, read_settings, setup_settings
 from .outreach import export_review_csv, run_sender
 from .sheets_sync import sync_sheets
 from .workflows import evidence_packet, run_discovery, run_drafting
@@ -31,7 +32,9 @@ def parser():
     export = commands.add_parser("export-outreach")
     export.add_argument("csv_path", type=Path)
     send = commands.add_parser("send-approved")
-    send.add_argument("--live", action="store_true")
+    send_mode = send.add_mutually_exclusive_group()
+    send_mode.add_argument("--live", action="store_true")
+    send_mode.add_argument("--scheduled", action="store_true", help="Send only when live delivery is enabled")
     suppress = commands.add_parser("suppress")
     suppress.add_argument("recipient")
     label = commands.add_parser("label-format")
@@ -112,6 +115,9 @@ def scheduled(args, db, settings, client):
     limit = settings.integer("CHANNELSCOUT_BATCH_LIMIT", 10, 1, 100)
     if command == "discover":
         sheets = sheets_client(settings, client)
+        if read_settings(sheets).get("Run discovery") == "No":
+            print("Discovery paused in Settings.")
+            return 0
         quotas = {
             "search": settings.integer("YOUTUBE_SEARCH_BUDGET", 90, 1, 10000),
             "general": settings.integer("YOUTUBE_GENERAL_BUDGET", 9000, 1, 1000000),
@@ -127,17 +133,26 @@ def scheduled(args, db, settings, client):
         with db.job(command) as report:
             run_discovery(db, sheets, youtube, settings.flag("ENABLE_ACTIVITY_CLASSIFICATION"), limit, report)
     elif command == "draft":
+        controls = read_settings(sheets_client(settings, client))
+        if controls.get("Prepare outreach drafts") == "No":
+            print("Drafting paused in Settings.")
+            return 0
+        offer, sender_name = draft_profile(controls, settings)
         primary, fallback = model_clients(settings, client)
-        offer = settings.require("CHANNELSCOUT_OFFER")
         hosts = {host.strip().lower() for host in settings.get("CHANNELSCOUT_CONTACT_DOMAINS").split(",") if host.strip()}
         with db.job(command) as report:
-            run_drafting(db, primary, fallback, offer, hosts, limit, report, refresh=args.refresh)
+            run_drafting(db, primary, fallback, offer, hosts, limit, report,
+                         refresh=args.refresh, sender_name=sender_name)
     elif command == "sync-sheets":
         with db.job(command) as report:
             sync_sheets(db, sheets_client(settings, client), limit, report)
     else:
-        live = args.live
-        if live and settings.flag("OUTREACH_DRY_RUN", True):
+        dry_run = settings.flag("OUTREACH_DRY_RUN", True)
+        if args.scheduled and (dry_run or db.execute("SELECT paused FROM sender_control WHERE singleton").fetchone()["paused"]):
+            print("Scheduled sending paused.")
+            return 0
+        live = args.live or args.scheduled
+        if live and dry_run:
             raise ConfigError("Live sending is disabled by OUTREACH_DRY_RUN")
         sheets = sheets_client(settings, client)
         gmail = None
@@ -180,7 +195,8 @@ def main(argv=None):
                 sheets = sheets_client(settings, client)
                 sheets.setup_headers()
                 sheets.setup_priority_colors()
-                print("ChannelScout Sheet headers and priority colors are current.")
+                setup_settings(sheets)
+                print("ChannelScout Settings, Sheet headers and priority colors are current.")
             elif command == "export-outreach":
                 count = export_review_csv(db, args.csv_path)
                 print(f"Exported {count} drafts for review.")

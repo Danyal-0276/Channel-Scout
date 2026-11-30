@@ -1,14 +1,15 @@
 param(
     [switch]$IncludeDiscoveryAndSync,
-    [switch]$IncludeDrafting
+    [switch]$IncludeDrafting,
+    [switch]$IncludeSending
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $python = Join-Path $root '.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python)) { throw 'Install the ChannelScout virtual environment first.' }
-if (-not ($IncludeDiscoveryAndSync -or $IncludeDrafting)) {
-    throw 'Specify -IncludeDiscoveryAndSync, -IncludeDrafting, or both.'
+if (-not ($IncludeDiscoveryAndSync -or $IncludeDrafting -or $IncludeSending)) {
+    throw 'Specify at least one job group to register.'
 }
 
 $selected = @()
@@ -18,6 +19,10 @@ if ($IncludeDiscoveryAndSync) {
 }
 if ($IncludeDrafting) {
     $selected += @{ Name = 'ChannelScout Drafting'; Command = 'draft'; Offset = 5 }
+}
+
+if ($IncludeSending) {
+    $selected += @{ Name = 'ChannelScout Approved Outreach'; Command = 'send-approved'; Offset = 7 }
 }
 
 foreach ($job in $selected) {

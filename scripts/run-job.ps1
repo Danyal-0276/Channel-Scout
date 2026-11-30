@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('discover','draft','sync-sheets')]
+    [ValidateSet('discover','draft','sync-sheets','send-approved')]
     [string]$Job
 )
 
@@ -15,7 +15,9 @@ if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 1
     Move-Item -LiteralPath $log -Destination $previous -Force
 }
 "$(Get-Date -Format o) start $Job" | Out-File -LiteralPath $log -Append -Encoding utf8
-& $python -m channel_scout.cli --project-dir $root $Job 2>&1 | Out-File -LiteralPath $log -Append -Encoding utf8
+$jobArguments = @($Job)
+if ($Job -eq 'send-approved') { $jobArguments += '--scheduled' }
+& $python -m channel_scout.cli --project-dir $root @jobArguments 2>&1 | Out-File -LiteralPath $log -Append -Encoding utf8
 $result = $LASTEXITCODE
 "$(Get-Date -Format o) exit $result" | Out-File -LiteralPath $log -Append -Encoding utf8
 exit $result
