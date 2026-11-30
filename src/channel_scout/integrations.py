@@ -211,6 +211,19 @@ class Sheets:
         return request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
                        params={"fields": "sheets(properties(sheetId,title),protectedRanges(range,warningOnly,requestingUserCanEdit,unprotectedRanges))"})
 
+    def ensure_rows(self, tab, minimum):
+        data = request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
+                       params={"fields": "sheets(properties(title,sheetId,gridProperties(rowCount)))"})
+        item = next((entry["properties"] for entry in data.get("sheets", [])
+                     if entry["properties"]["title"] == tab), None)
+        if item is None:
+            raise ApiError("sheets", "sheet_missing")
+        missing = minimum - item["gridProperties"]["rowCount"]
+        if missing > 0:
+            request(self.client, "sheets", "POST", self.url + ":batchUpdate", attempts=1,
+                    headers=self.token.headers(), json={"requests": [{"appendDimension": {
+                        "sheetId": item["sheetId"], "dimension": "ROWS", "length": missing}}]})
+
     def setup_headers(self):
         for tab, last, expected in (("Keywords", KEYWORD_LAST, KEYWORD_HEADERS),
                                     ("Leads", LEAD_LAST, LEAD_HEADERS), ("Run Log", "M", RUN_HEADERS)):

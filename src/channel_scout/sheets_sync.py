@@ -36,19 +36,19 @@ def upsert_row(sheets, tab, end, index, row):
         raise ApiError("sheets", "projection_verification_failed")
 
 
-def append_leads(sheets, leads):
+def append_leads(sheets, leads, index):
     if not leads:
         return
-    response = sheets.append(f"'Leads'!A:{LEAD_LAST}", [lead_row(lead) for lead in leads])
-    updated_range = response.get("updates", {}).get("updatedRange", "")
-    first = updated_range.rsplit("!", 1)[-1].split(":", 1)[0].removeprefix("A")
-    if not first.isdecimal():
-        raise ApiError("sheets", "append_result_unclear")
-    last = int(first) + len(leads) - 1
-    expected = [[lead["id"]] for lead in leads]
-    if sheets.rows(f"'Leads'!A{first}:A{last}") != expected:
+    first = max(index.values(), default=1) + 1
+    last = first + len(leads) - 1
+    sheets.ensure_rows("Leads", last)
+    # A Sheets append can select the review grid's table and overlap the hidden source rows.
+    address = f"'Leads'!A{first}:{LEAD_LAST}{last}"
+    if sheets.rows(address):
+        raise ApiError("sheets", "row_moved_during_sync")
+    sheets.put(address, [lead_row(lead) for lead in leads])
+    if sheets.rows(f"'Leads'!A{first}:A{last}") != [[lead["id"]] for lead in leads]:
         raise ApiError("sheets", "projection_verification_failed")
-
 
 def lead_row(lead):
     data = lead["metadata"]
@@ -96,7 +96,7 @@ def sync_sheets(db, sheets, limit, report):
     pending = db.pending_channels(limit)
     new_leads = [lead for lead in pending if lead["id"] not in lead_index and lead["selection"] != "Excluded"]
     existing = [lead for lead in pending if lead["id"] in lead_index]
-    append_leads(sheets, new_leads)
+    append_leads(sheets, new_leads, lead_index)
     if existing:
         check_index = row_index(sheets.rows("'Leads'!A2:A"))
         if any(check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in existing):

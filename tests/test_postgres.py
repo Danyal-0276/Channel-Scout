@@ -111,10 +111,13 @@ class SheetFixture:
             return [row[:1] for row in self.tabs[tab][start-1:stop]]
         return self.tabs[tab][start-1:stop]
 
+    def ensure_rows(self, tab, minimum):
+        assert minimum >= 2 and tab in self.tabs
+
     def put(self, address, values):
         tab, cells = address.replace("'", "").split("!")
         index = int("".join(x for x in cells.split(":")[0] if x.isdecimal())) - 1
-        self.tabs[tab][index] = values[0]
+        self.tabs[tab][index:index + len(values)] = values
 
     def put_batch(self, rows):
         for row in rows:
@@ -154,6 +157,7 @@ def test_end_to_end_discovery_with_ambiguous_sheet_write(postgres):
         sync_sheets(db, sheet, 10, {})
     sync_sheets(db, sheet, 10, {})
     assert len(sheet.tabs["Leads"]) == len(sheet.tabs["Run Log"]) == 2
+    assert sheet.tabs["Leads"][0] == LEAD_HEADERS
     assert sheet.tabs["Leads"][1][11] == "Qualified"
     with db.job("discover") as report:
         run_discovery(db, sheet, YouTubeFixture(), False, 10, report)
