@@ -7,6 +7,7 @@ import secrets
 import sys
 from pathlib import Path
 
+from google.auth.transport.requests import Request
 from google_auth_oauthlib.flow import InstalledAppFlow
 
 from channel_scout.config import ConfigError
@@ -17,6 +18,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("downloaded_desktop_client", type=Path)
     parser.add_argument("--sender", required=True)
+    parser.add_argument("--replace", action="store_true", help="Rotate credentials for the same Gmail mailbox")
     args = parser.parse_args()
     sender = normalize_email(args.sender)
     client_config = json.loads(
@@ -39,12 +41,17 @@ def main():
         "GMAIL_OAUTH_REFRESH_TOKEN",
         "GMAIL_SENDER_EMAIL",
     )
+    current = {}
     for field in fields:
         matches = re.findall(rf"^{field}=(.*)$", original, re.M)
-        if len(matches) > 1 or any(value.strip() for value in matches):
-            raise ConfigError(
-                f"{field} is already configured or repeated. Review the local file first."
-            )
+        if len(matches) > 1:
+            raise ConfigError(f"{field} is repeated. Review the local file first.")
+        current[field] = matches[0].strip() if matches else ""
+    if args.replace:
+        if not all(current.values()) or current["GMAIL_SENDER_EMAIL"] != sender:
+            raise ConfigError("Credential rotation requires the currently configured Gmail mailbox.")
+    elif any(current.values()):
+        raise ConfigError("Gmail is already configured. Use --replace to rotate its credentials.")
     flow = InstalledAppFlow.from_client_config(
         client_config, scopes=["https://www.googleapis.com/auth/gmail.send"]
     )
@@ -59,6 +66,9 @@ def main():
     )
     if not credentials.refresh_token:
         raise ConfigError("Google did not provide a refresh token.")
+    credentials.refresh(Request())
+    if not credentials.token:
+        raise ConfigError("Google did not accept the Gmail refresh credential.")
     values = (
         credentials.client_id,
         credentials.client_secret,
