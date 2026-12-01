@@ -194,6 +194,9 @@ PRIORITY_FILLS = {
     '=$L2="Excluded"': {"red": 0.97, "green": 0.84, "blue": 0.84},
 }
 APPROVAL_HEADERS = ["Draft ID", "Review Token", "Decision", "Eligibility Evidence"]
+INLINE_APPROVAL_HEADER = "Approval"
+INLINE_APPROVAL_PROTECTION = "ChannelScout approval editors"
+INLINE_APPROVAL_EVIDENCE = "Workbook owner certified recipient eligibility when selecting Approved."
 RUN_HEADERS = [
     "Run ID", "Job", "Started At", "Finished At", "Status", "Raw Hits", "Unique Channels",
     "Qualified", "Needs Review", "Excluded", "New Leads", "Verified Contacts", "Details",
@@ -201,10 +204,11 @@ RUN_HEADERS = [
 
 
 class Sheets:
-    def __init__(self, client, sheet_id, token):
+    def __init__(self, client, sheet_id, token, *, approval_editor=None):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", sheet_id):
             raise ConfigError("Invalid GOOGLE_SHEETS_ID")
         self.client, self.token = client, token
+        self.approval_editor = approval_editor
         self.url = f"https://sheets.googleapis.com/v4/spreadsheets/{sheet_id}"
 
     def rows(self, a1, *, params=None):
@@ -231,7 +235,7 @@ class Sheets:
 
     def metadata(self):
         return request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
-                       params={"fields": "sheets(properties(sheetId,title),basicFilter,protectedRanges(range,warningOnly,requestingUserCanEdit,unprotectedRanges))"})
+                       params={"fields": "sheets(properties(sheetId,title),basicFilter,protectedRanges(description,editors,range,warningOnly,requestingUserCanEdit,unprotectedRanges))"})
 
     def ensure_rows(self, tab, minimum):
         data = request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
@@ -308,12 +312,40 @@ class Sheets:
         request(self.client, "sheets", "POST", f"{self.url}:batchUpdate", attempts=1,
                 headers=self.token.headers(), json={"requests": changes})
 
+    def inline_approval_cells(self):
+        data = request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
+                       params={"ranges": "Leads!AE5:AL", "fields":
+                               "sheets(data(rowData(values(userEnteredValue,note))) )".replace(" ", "")})
+        return [row.get("values", []) for row in data["sheets"][0]["data"][0].get("rowData", [])]
+
     def verified_approvals(self):
-        items = [sheet for sheet in self.metadata().get("sheets", [])
-                 if sheet.get("properties", {}).get("title") == "Approvals"]
-        if len(items) != 1:
+        tabs = {sheet["properties"]["title"]: sheet for sheet in self.metadata().get("sheets", [])}
+        leads = tabs.get("Leads")
+        if leads and self.rows("'Leads'!AL4") == [[INLINE_APPROVAL_HEADER]]:
+            account = self.token.credential.service_account_email
+            expected_range = {"sheetId": leads["properties"]["sheetId"], "startRowIndex": 4,
+                              "startColumnIndex": 37, "endColumnIndex": 38}
+            if not any(
+                item.get("description") == INLINE_APPROVAL_PROTECTION
+                and item.get("range") == expected_range and not item.get("warningOnly")
+                and not item.get("unprotectedRanges") and not item.get("editors", {}).get("domainUsersCanEdit")
+                and not item.get("editors", {}).get("groups")
+                and set(item.get("editors", {}).get("users", [])) == ({account, self.approval_editor} - {None})
+                for item in leads.get("protectedRanges", [])
+            ):
+                raise ApiError("sheets", "inline_approval_range_not_protected")
+            approvals = []
+            for row in self.inline_approval_cells():
+                if len(row) < 8 or row[7].get("userEnteredValue") != {"stringValue": "Approved"}:
+                    continue
+                note = row[7].get("note", "").split()
+                channel = row[0].get("userEnteredValue", {}).get("stringValue")
+                if len(note) == 3 and note[0] == channel:
+                    approvals.append([note[1], note[2], "Approve", INLINE_APPROVAL_EVIDENCE])
+            return approvals
+        item = tabs.get("Approvals")
+        if not item:
             raise ApiError("sheets", "approval_tab_missing")
-        item = items[0]
         sheet_id = item["properties"]["sheetId"]
         protected = any(
             # Sheets omits the output-only flag when the requesting user cannot edit.

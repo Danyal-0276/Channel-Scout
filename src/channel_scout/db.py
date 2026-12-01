@@ -8,7 +8,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .integrations import ApiError
+from .integrations import ApiError, INLINE_APPROVAL_EVIDENCE
 
 
 class Database:
@@ -174,14 +174,24 @@ class Database:
             (ids, ids),
         )
 
-    def set_manual_email(self, channel_id, email):
-        status = "Manual contact" if email else "Invalid manual email" if email is None else "Unchecked"
+    def set_manual_emails(self, emails):
+        if not emails:
+            return 0
+        ids, values = zip(*emails.items(), strict=True)
         return self.execute(
-            """UPDATE channels SET contact_email=%s,contact_source=NULL,contact_status=%s,
-               draft_status='Needs Review',draft_due=now(),sheet_revision=sheet_revision+1
-               WHERE id=%s AND ((%s<>'Unchecked' AND (contact_status,contact_email) IS DISTINCT FROM (%s,%s))
-                 OR (%s='Unchecked' AND contact_status IN ('Manual contact','Invalid manual email')))""",
-            (email or None, status, channel_id, status, status, email or None, status),
+            """WITH incoming AS (
+                   SELECT id, NULLIF(email,'') AS email,
+                          CASE WHEN email IS NULL THEN 'Invalid manual email'
+                               WHEN email='' THEN 'Unchecked' ELSE 'Manual contact' END AS status
+                   FROM unnest(%s::text[],%s::text[]) AS entries(id,email)
+               )
+               UPDATE channels c SET contact_email=i.email,contact_source=NULL,contact_status=i.status,
+                      draft_status='Needs Review',draft_due=now(),sheet_revision=sheet_revision+1
+               FROM incoming i WHERE c.id=i.id AND (
+                   (i.status<>'Unchecked' AND (c.contact_status,c.contact_email) IS DISTINCT FROM (i.status,i.email))
+                   OR (i.status='Unchecked' AND c.contact_status IN ('Manual contact','Invalid manual email'))
+               )""",
+            (list(ids), list(values)),
         ).rowcount
 
     def set_lead_actions(self, actions):
@@ -287,7 +297,10 @@ class Database:
                   OR (%s AND c.selection='Qualified' AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
                       AND c.draft_status='Pending Approval' AND c.contact_status IN ('Verified public contact','Manual contact')
                       AND c.contact_email=d.recipient AND s.status IS NULL)
-               ORDER BY CASE WHEN c.selection='Excluded' THEN 2
+               ORDER BY COALESCE(s.status='Gmail Accepted',false) DESC,
+                        (c.selection='Qualified' AND c.archive_reason IS NULL
+                         AND c.contact_status='Manual contact') DESC,
+                        CASE WHEN c.selection='Excluded' THEN 2
                              WHEN c.contact_status='Verified public contact' THEN 0
                              WHEN c.selection='Qualified' THEN 1 ELSE 2 END,
                         c.sheet_synced,c.id LIMIT %s""", (export, export, limit),
@@ -316,7 +329,11 @@ class Database:
                 self.execute(
                     """INSERT INTO approvals (draft_id,eligibility_evidence)
                        SELECT id,%s FROM drafts WHERE id=%s AND review_token=%s
-                       ON CONFLICT (draft_id) DO NOTHING""", (decision["evidence"], draft_id, decision["token"]),
+                       ON CONFLICT (draft_id) DO UPDATE SET revoked_at=NULL,approved_at=now()
+                       WHERE approvals.revoked_at IS NOT NULL AND approvals.eligibility_evidence=%s
+                         AND excluded.eligibility_evidence=%s""",
+                    (decision["evidence"], draft_id, decision["token"],
+                     INLINE_APPROVAL_EVIDENCE, INLINE_APPROVAL_EVIDENCE),
                 )
                 self.execute(
                     """UPDATE approvals SET revoked_at=now() WHERE draft_id=%s AND revoked_at IS NULL

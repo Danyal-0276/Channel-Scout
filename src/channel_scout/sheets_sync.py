@@ -1,7 +1,7 @@
 import json
 
 from .domain import lead_priority, normalize_email
-from .integrations import ApiError, LEAD_HEADERS, LEAD_LAST, RUN_HEADERS
+from .integrations import ApiError, INLINE_APPROVAL_HEADER, LEAD_HEADERS, LEAD_LAST, RUN_HEADERS
 
 
 MANUAL_EMAIL_HEADER = ["Channel ID", "Channel", "Manual outreach email"]
@@ -43,7 +43,15 @@ def manual_email_rows(sheets):
     return legacy_email_rows(sheets)
 
 
-def inline_lead_row(channel_id, email=INLINE_EMAIL_FORMULA, action=None):
+def approval_cell(data):
+    draft_id, token = data[20:22] if data else ("", "")
+    cell = {"userEnteredValue": {"stringValue": "Not approved"}}
+    if draft_id and token:
+        cell["note"] = f"{data[0]} {draft_id} {token}"
+    return cell
+
+
+def inline_lead_row(channel_id, email=INLINE_EMAIL_FORMULA, action=None, *, approval=None):
     def formula(value):
         return {"userEnteredValue": {"formulaValue": value}}
 
@@ -57,15 +65,18 @@ def inline_lead_row(channel_id, email=INLINE_EMAIL_FORMULA, action=None):
         elif column == 10:
             value = (formula(email) if email == INLINE_EMAIL_FORMULA else
                      {"userEnteredValue": {"stringValue": email}})
+        elif column == 11 and approval is not None:
+            value = approval
         else:
-            result = f"INDEX($BM$5:$CR,{_VIEW_ROW},{column})"
+            source_column = 11 if column == 7 and approval is not None else column
+            result = f"INDEX($BM$5:$CR,{_VIEW_ROW},{source_column})"
             value = formula(f'=IFERROR(IF(ISBLANK({result}),"",{result}),"")')
         cells.append(value)
     cells.append(formula('=IFNA(MATCH(INDEX($AE:$AE,ROW()),$BP$5:$BP,0),"")'))
     return {"values": cells}
 
 
-def append_inline_leads(sheets, ids, email_index, *, db=None):
+def append_inline_leads(sheets, ids, email_index, *, db=None, approval_rows=None):
     missing = [channel for channel in ids if channel not in email_index]
     if not missing:
         return
@@ -81,8 +92,9 @@ def append_inline_leads(sheets, ids, email_index, *, db=None):
         "start": {"sheetId": sheet_id, "rowIndex": first - 1, "columnIndex": 26},
         "rows": [inline_lead_row(channel, action=(
             f"Archive — {archived[channel]}" if channel in archived else "Active" if db is not None else None
-        )) for channel in missing],
-        "fields": "userEnteredValue",
+        ), approval=approval_cell(approval_rows.get(channel)) if approval_rows is not None else None)
+                 for channel in missing],
+        "fields": "userEnteredValue,note",
     }}])
     if sheets.rows(f"'Leads'!AE{first}:AE{last}") != [[channel] for channel in missing]:
         raise ApiError("sheets", "projection_verification_failed")
@@ -111,8 +123,9 @@ def import_manual_emails(db, sheets):
     if rows is None:
         return 0
     import_lead_actions(db, rows, index)
-    return sum(db.set_manual_email(channel, manual_email_value(rows[number - 4]))
-               for channel, number in index.items())
+    return db.set_manual_emails({
+        channel: manual_email_value(rows[number - 4]) for channel, number in index.items()
+    })
 
 
 def row_index(rows, first=2):
@@ -224,6 +237,8 @@ def sync_sheets(db, sheets, limit, report):
     lead_index = row_index(sheets.rows(f"'Leads'!A2:{LEAD_LAST}"))
     email_rows, email_index = manual_email_rows(sheets)
     report["lead_actions_synced"] = import_lead_actions(db, email_rows, email_index)
+    inline_approval = (email_rows and email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER
+                       and sheets.rows("'Leads'!AL4") == [[INLINE_APPROVAL_HEADER]])
     pending = db.pending_channels(limit)
     new_leads = [
         lead for lead in pending if lead["id"] not in lead_index and (
@@ -238,17 +253,53 @@ def sync_sheets(db, sheets, limit, report):
         if any(check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in existing):
             raise ApiError("sheets", "row_moved_during_sync")
         updates = []
+        approval_updates = []
+        if inline_approval:
+            cells = sheets.inline_approval_cells()
+            sheet_id = next(tab["properties"]["sheetId"] for tab in sheets.metadata()["sheets"]
+                            if tab["properties"]["title"] == "Leads")
         for lead in existing:
             index = lead_index[lead["id"]]
-            updates.append({"range": f"'Leads'!A{index}:{LEAD_LAST}{index}", "values": [lead_row(lead)]})
-        sheets.put_batch(updates)
+            data = lead_row(lead)
+            updates.append({"range": f"'Leads'!A{index}:{LEAD_LAST}{index}", "values": [data]})
+            if inline_approval and lead["id"] in email_index:
+                row = email_index[lead["id"]] - 5
+                entry = cells[row] if row < len(cells) else []
+                if not entry or entry[0].get("userEnteredValue") != {"stringValue": lead["id"]}:
+                    raise ApiError("sheets", "inline_lead_rows_moved")
+                old = entry[7] if len(entry) >= 8 else {}
+                new = approval_cell(data)
+                if old.get("note") != new.get("note") or not old.get("userEnteredValue"):
+                    approval_updates.append({"updateCells": {
+                        "start": {"sheetId": sheet_id, "rowIndex": row + 4, "columnIndex": 37},
+                        "rows": [{"values": [new]}], "fields": "userEnteredValue,note",
+                    }})
+        if approval_updates:
+            # Switch the visible draft and its approval target together.
+            for update, lead in zip(updates, existing, strict=True):
+                row = []
+                for value in update["values"][0]:
+                    if value == "":
+                        row.append({})
+                    else:
+                        kind = "numberValue" if isinstance(value, (int, float)) else "stringValue"
+                        row.append({"userEnteredValue": {kind: value}})
+                approval_updates.append({"updateCells": {
+                    "start": {"sheetId": sheet_id, "rowIndex": lead_index[lead["id"]] - 1, "columnIndex": 0},
+                    "rows": [{"values": row}], "fields": "userEnteredValue",
+                }})
+            sheets.batch_update(approval_updates)
+        else:
+            sheets.put_batch(updates)
         check_index = row_index(sheets.rows("'Leads'!A2:A"))
         if any(check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in existing):
             raise ApiError("sheets", "projection_verification_failed")
     if email_rows is not None:
         if email_rows[0] in (INLINE_EMAIL_HEADER, ARCHIVE_INLINE_EMAIL_HEADER):
             append_inline_leads(sheets, lead_index, email_index,
-                                db=db if email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER else None)
+                                db=db if email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER else None,
+                                approval_rows={lead["id"]: lead_row(lead) for lead in pending}
+                                if inline_approval else None)
             if email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER:
                 refresh_lead_action_filter(sheets)
             _, email_index = legacy_email_rows(sheets)

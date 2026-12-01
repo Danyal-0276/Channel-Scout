@@ -323,7 +323,11 @@ def test_manual_email_readies_draft_and_changed_address_blocks_approval(postgres
         status="abstain", subject="", body="", evidence_ids=[],
     ).model_dump_json())
     run_drafting(db, gateway, None, "Video editing", set(), 10, {}, sender_name="Abdullah")
-    sync_sheets(db, sheet, 10, {})
+    keyword = db.execute("SELECT * FROM keywords").fetchone()
+    competing_lead = "UC" + "A" * 22
+    db.ingest(keyword, [{**lead(competing_lead), "public_email": "public@example.com"}])
+    assert db.pending_channels(1)[0]["id"] == channel
+    sync_sheets(db, sheet, 1, {})
     visible = dict(zip(LEAD_HEADERS, sheet.tabs["Leads"][1]))
     assert visible["Contact Email"] == "manual@example.com"
     assert visible["Outreach Status"] == "Pending Approval"

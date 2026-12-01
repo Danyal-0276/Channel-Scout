@@ -56,7 +56,8 @@ def parser():
 
 
 def sheets_client(settings, client):
-    return Sheets(client, settings.require("GOOGLE_SHEETS_ID"), GoogleToken.sheets(settings))
+    return Sheets(client, settings.require("GOOGLE_SHEETS_ID"), GoogleToken.sheets(settings),
+                  approval_editor=settings.get("GMAIL_SENDER_EMAIL").strip().lower() or None)
 
 
 def model_clients(settings, client):
@@ -171,6 +172,13 @@ def scheduled(args, db, settings, client):
         days = settings.integer("OUTREACH_APPROVAL_DAYS", 7, 1, 30)
         with db.job(command) as report:
             run_sender(db, sheets, gmail, live, cap, days, report, window_open=outreach_window_open)
+        if live and report.get("accepted"):
+            try:
+                with db.job("sync-sheets") as sync_report:
+                    sync_sheets(db, sheets, max(limit, cap), sync_report)
+            except ApiError as error:
+                if error.code != "job_already_running":
+                    raise
     counts = {key: value for key, value in report.items() if key != "keywords"}
     print(json.dumps(counts, ensure_ascii=False))
     return 1 if report.get("errors") or report.get("uncertain") else 0

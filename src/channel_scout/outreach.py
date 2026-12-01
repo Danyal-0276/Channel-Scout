@@ -5,7 +5,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from .domain import normalize_email
-from .integrations import ApiError, LEAD_HEADERS, LEAD_LAST
+from .integrations import ApiError, INLINE_APPROVAL_EVIDENCE, LEAD_HEADERS, LEAD_LAST
 from .sheets_sync import ARCHIVE_INLINE_EMAIL_HEADER, INLINE_EMAIL_FORMULA, INLINE_EMAIL_HEADER, lead_row, manual_email_rows, manual_email_value
 
 
@@ -79,6 +79,13 @@ def reviewed_snapshot(sheets, draft, decision):
         return False
     manual = manual_email_value(entry)
     expected = draft["recipient"] if draft.get("contact_status") == "Manual contact" else ""
+    if decision["evidence"] == INLINE_APPROVAL_EVIDENCE:
+        displayed = sheets.rows(f"'Leads'!BB{number}:BF{number}", params={"valueRenderOption": "UNFORMATTED_VALUE"})
+        if not displayed or len(displayed[0]) < 5:
+            return False
+        subject, draft_id, token, _, body = displayed[0]
+        if (subject, draft_id, token, body) != (draft["subject"], str(draft["id"]), draft["review_token"], draft["body"]):
+            return False
     if inline and not expected and entry[2] != INLINE_EMAIL_FORMULA:
         return False
     return (

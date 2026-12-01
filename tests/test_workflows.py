@@ -181,6 +181,31 @@ def test_model_adapter_requests_strict_schema_without_tools():
         assert Model(client, "groq", "fixture", "key").draft(OFFER, "title", {"source-1": "facts"}, manual=True) == DRAFT
 
 
+def test_inline_approvals_use_literal_choice_and_same_channel_draft():
+    from channel_scout.integrations import INLINE_APPROVAL_EVIDENCE, INLINE_APPROVAL_PROTECTION
+
+    credential = SimpleNamespace(service_account_email="worker@example.com")
+    sheets = Sheets(None, "test-id", SimpleNamespace(credential=credential))
+    protection = {"description": INLINE_APPROVAL_PROTECTION,
+                  "range": {"sheetId": 7, "startRowIndex": 4, "startColumnIndex": 37, "endColumnIndex": 38},
+                  "editors": {"users": ["worker@example.com"]}}
+    sheets.metadata = lambda: {"sheets": [{"properties": {"title": "Leads", "sheetId": 7},
+                                          "protectedRanges": [protection]}]}
+    sheets.rows = lambda *args, **kwargs: [["Approval"]]
+    channel = {"userEnteredValue": {"stringValue": "UC1"}}
+    cells = [channel, *[{}] * 6]
+    sheets.inline_approval_cells = lambda: [
+        [*cells, {"userEnteredValue": {"stringValue": "Approved"}, "note": "UC1 draft-id token"}],
+        [*cells, {"userEnteredValue": {"stringValue": "Not approved"}, "note": "UC1 ignored token"}],
+        [*cells, {"userEnteredValue": {"formulaValue": '="Approved"'}, "note": "UC1 ignored token"}],
+        [*cells, {"userEnteredValue": {"stringValue": "Approved"}, "note": "other-channel ignored token"}],
+    ]
+    assert sheets.verified_approvals() == [["draft-id", "token", "Approve", INLINE_APPROVAL_EVIDENCE]]
+    protection["editors"]["domainUsersCanEdit"] = True
+    with pytest.raises(ApiError, match="inline_approval_range_not_protected"):
+        sheets.verified_approvals()
+
+
 def test_protection_is_required_before_approval_reads():
     sheets = Sheets(None, "test-id", None)
     sheets.metadata = lambda: {"sheets": [{"properties": {"title": "Approvals", "sheetId": 7},
