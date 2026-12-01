@@ -27,21 +27,31 @@ class Database:
         return self.conn.execute(query, values)
 
     def lock_transaction(self, name):
-        self.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.lock_prefix + name,))
+        self.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s))", (self.lock_prefix + name,)
+        )
 
     def migrate(self, paths):
         with self.conn.transaction():
             self.lock_transaction("migrate")
-            self.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY)")
+            self.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY)"
+            )
             for path in sorted(paths):
-                if not self.execute("SELECT 1 FROM schema_migrations WHERE name=%s", (path.name,)).fetchone():
+                if not self.execute(
+                    "SELECT 1 FROM schema_migrations WHERE name=%s", (path.name,)
+                ).fetchone():
                     self.execute(path.read_text(encoding="utf-8"))
-                    self.execute("INSERT INTO schema_migrations VALUES (%s)", (path.name,))
+                    self.execute(
+                        "INSERT INTO schema_migrations VALUES (%s)", (path.name,)
+                    )
 
     @contextmanager
     def job(self, name):
         key = self.lock_prefix + name
-        locked = self.execute("SELECT pg_try_advisory_lock(hashtext(%s)) AS locked", (key,)).fetchone()["locked"]
+        locked = self.execute(
+            "SELECT pg_try_advisory_lock(hashtext(%s)) AS locked", (key,)
+        ).fetchone()["locked"]
         if not locked:
             raise ApiError("scheduler", "job_already_running")
         run_id = uuid4()
@@ -51,31 +61,44 @@ class Database:
             self.execute(
                 """UPDATE job_runs SET finished_at=now(),status='interrupted',
                    report=jsonb_build_object('error','previous_worker_lost')
-                   WHERE job=%s AND status='running'""", (name,),
+                   WHERE job=%s AND status='running'""",
+                (name,),
             )
-            self.execute("INSERT INTO job_runs (id, job, status) VALUES (%s,%s,'running')", (run_id, name))
+            self.execute(
+                "INSERT INTO job_runs (id, job, status) VALUES (%s,%s,'running')",
+                (run_id, name),
+            )
             yield report
             if report.get("deferred") or report.get("errors"):
                 status = "partial"
         except BaseException as error:
             status = "failed"
-            report["error"] = error.code if isinstance(error, ApiError) else type(error).__name__
+            report["error"] = (
+                error.code if isinstance(error, ApiError) else type(error).__name__
+            )
             raise
         finally:
             try:
-                self.execute("UPDATE job_runs SET finished_at=now(),status=%s,report=%s WHERE id=%s",
-                             (status, Jsonb(report), run_id))
+                self.execute(
+                    "UPDATE job_runs SET finished_at=now(),status=%s,report=%s WHERE id=%s",
+                    (status, Jsonb(report), run_id),
+                )
             finally:
                 self.execute("SELECT pg_advisory_unlock(hashtext(%s))", (key,))
 
     def reserve(self, bucket, limit):
-        day = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles")).date()
+        day = (
+            datetime.now(timezone.utc)
+            .astimezone(ZoneInfo("America/Los_Angeles"))
+            .date()
+        )
         if limit <= 0:
             raise ApiError("youtube", "daily_quota")
         result = self.execute(
             """INSERT INTO api_budget (quota_day,bucket,used) VALUES (%s,%s,1)
                ON CONFLICT (quota_day,bucket) DO UPDATE SET used=api_budget.used+1
-               WHERE api_budget.used < %s RETURNING used""", (day, bucket, limit),
+               WHERE api_budget.used < %s RETURNING used""",
+            (day, bucket, limit),
         ).fetchone()
         if not result:
             raise ApiError("youtube", "daily_quota")
@@ -83,9 +106,16 @@ class Database:
     def keywords(self, records):
         enabled = {row["id"] for row in records}
         with self.conn.transaction():
-            previous = {row["id"] for row in self.execute("SELECT id FROM keywords WHERE enabled").fetchall()}
-            self.execute("UPDATE keywords SET enabled=false WHERE enabled AND NOT (id=ANY(%s))",
-                         (list(enabled),))
+            previous = {
+                row["id"]
+                for row in self.execute(
+                    "SELECT id FROM keywords WHERE enabled"
+                ).fetchall()
+            }
+            self.execute(
+                "UPDATE keywords SET enabled=false WHERE enabled AND NOT (id=ANY(%s))",
+                (list(enabled),),
+            )
             for row in records:
                 self.execute(
                     """INSERT INTO keywords (id,niche,query,mode,target_format,criteria)
@@ -98,24 +128,32 @@ class Database:
                 )
             if changed := previous ^ enabled:
                 affected = self.execute(
-                    "SELECT DISTINCT channel_id FROM channel_matches WHERE keyword_id=ANY(%s)", (list(changed),),
+                    "SELECT DISTINCT channel_id FROM channel_matches WHERE keyword_id=ANY(%s)",
+                    (list(changed),),
                 ).fetchall()
                 ids = [entry["channel_id"] for entry in affected]
                 self.recompute_selection(ids)
                 self.execute(
-                    "UPDATE channels SET sheet_revision=sheet_revision+1 WHERE id=ANY(%s)", (ids,),
+                    "UPDATE channels SET sheet_revision=sheet_revision+1 WHERE id=ANY(%s)",
+                    (ids,),
                 )
-        return self.execute("SELECT * FROM keywords WHERE enabled AND next_run_at<=now() ORDER BY next_run_at,id").fetchall()
+        return self.execute(
+            "SELECT * FROM keywords WHERE enabled AND next_run_at<=now() ORDER BY next_run_at,id"
+        ).fetchall()
 
     def schedule_keyword(self, key, due, success):
-        self.execute("UPDATE keywords SET next_run_at=%s, failures=CASE WHEN %s THEN 0 ELSE failures+1 END WHERE id=%s",
-                     (due, success, key))
+        self.execute(
+            "UPDATE keywords SET next_run_at=%s, failures=CASE WHEN %s THEN 0 ELSE failures+1 END WHERE id=%s",
+            (due, success, key),
+        )
 
     def ingest(self, keyword, rows):
         inserted = set()
         with self.conn.transaction():
             for row in rows:
-                current = self.execute("SELECT id FROM channels WHERE id=%s FOR UPDATE", (row["id"],)).fetchone()
+                current = self.execute(
+                    "SELECT id FROM channels WHERE id=%s FOR UPDATE", (row["id"],)
+                ).fetchone()
                 if current is None and row["selection"] == "Qualified":
                     inserted.add(row["id"])
                 self.execute(
@@ -123,12 +161,21 @@ class Database:
                        VALUES (%s,%s,now(),%s,%s)
                        ON CONFLICT (id) DO UPDATE SET metadata=excluded.metadata, metadata_at=now(),
                          sheet_revision=channels.sheet_revision+1""",
-                    (row["id"], Jsonb(row["metadata"]), row["selection"], row["reason"]),
+                    (
+                        row["id"],
+                        Jsonb(row["metadata"]),
+                        row["selection"],
+                        row["reason"],
+                    ),
                 )
                 if "public_email" in row and row["selection"] != "Excluded":
                     email = row["public_email"]
                     channel_source = f"https://www.youtube.com/channel/{row['id']}"
-                    source = row.get("public_email_source", channel_source) if email else None
+                    source = (
+                        row.get("public_email_source", channel_source)
+                        if email
+                        else None
+                    )
                     self.execute(
                         """UPDATE channels SET contact_email=%s,contact_source=%s,contact_status=%s,
                            draft_status=CASE WHEN draft_status='Pending Approval' AND contact_email IS DISTINCT FROM %s
@@ -138,8 +185,18 @@ class Database:
                            AND (contact_source=%s OR starts_with(contact_source,'https://www.youtube.com/watch?v=')
                                 OR (%s::text IS NOT NULL AND contact_email IS NULL))
                            AND (contact_email,contact_source) IS DISTINCT FROM (%s,%s)""",
-                        (email, source, "Verified public contact" if email else "Unchecked", email, email,
-                         row["id"], channel_source, email, email, source),
+                        (
+                            email,
+                            source,
+                            "Verified public contact" if email else "Unchecked",
+                            email,
+                            email,
+                            row["id"],
+                            channel_source,
+                            email,
+                            email,
+                            source,
+                        ),
                     )
                 self.execute(
                     """INSERT INTO channel_matches (channel_id,keyword_id,video_id,selection,selection_reason,location_match)
@@ -147,8 +204,14 @@ class Database:
                        ON CONFLICT (channel_id,keyword_id) DO UPDATE
                        SET video_id=excluded.video_id,matched_at=now(),selection=excluded.selection,
                            selection_reason=excluded.selection_reason,location_match=excluded.location_match""",
-                    (row["id"], keyword["id"], row["match"], row["selection"], row["reason"],
-                     row.get("location_match", "Any location")),
+                    (
+                        row["id"],
+                        keyword["id"],
+                        row["match"],
+                        row["selection"],
+                        row["reason"],
+                        row.get("location_match", "Any location"),
+                    ),
                 )
             self.recompute_selection([row["id"] for row in rows])
         return inserted
@@ -207,9 +270,13 @@ class Database:
         ).rowcount
 
     def archived_channels(self, ids):
-        return {row["id"]: row["archive_reason"] for row in self.execute(
-            "SELECT id,archive_reason FROM channels WHERE id=ANY(%s) AND archive_reason IS NOT NULL", (ids,)
-        )}
+        return {
+            row["id"]: row["archive_reason"]
+            for row in self.execute(
+                "SELECT id,archive_reason FROM channels WHERE id=ANY(%s) AND archive_reason IS NOT NULL",
+                (ids,),
+            )
+        }
 
     def drafting_queue(self, limit, refresh=False):
         return self.execute(
@@ -224,9 +291,13 @@ class Database:
             (refresh, refresh, limit),
         ).fetchall()
 
-    def save_draft(self, channel_id, recipient, output, draft_fingerprint, provider, model):
+    def save_draft(
+        self, channel_id, recipient, output, draft_fingerprint, provider, model
+    ):
         with self.conn.transaction():
-            channel = self.execute("SELECT id FROM channels WHERE id=%s FOR UPDATE", (channel_id,)).fetchone()
+            channel = self.execute(
+                "SELECT id FROM channels WHERE id=%s FOR UPDATE", (channel_id,)
+            ).fetchone()
             if not channel:
                 raise ApiError("drafting", "lead_missing")
             current = self.latest_draft(channel_id)
@@ -236,14 +307,26 @@ class Database:
             self.execute(
                 """INSERT INTO drafts (id,channel_id,recipient,subject,body,evidence_ids,fingerprint,provider,model,review_token)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                (draft_id, channel_id, recipient, output.subject, output.body, Jsonb(output.evidence_ids),
-                 draft_fingerprint, provider, model, secrets.token_urlsafe(24)),
+                (
+                    draft_id,
+                    channel_id,
+                    recipient,
+                    output.subject,
+                    output.body,
+                    Jsonb(output.evidence_ids),
+                    draft_fingerprint,
+                    provider,
+                    model,
+                    secrets.token_urlsafe(24),
+                ),
             )
             return draft_id
 
     def latest_draft(self, channel_id):
-        return self.execute("SELECT * FROM drafts WHERE channel_id=%s ORDER BY created_at DESC,id DESC LIMIT 1",
-                            (channel_id,)).fetchone()
+        return self.execute(
+            "SELECT * FROM drafts WHERE channel_id=%s ORDER BY created_at DESC,id DESC LIMIT 1",
+            (channel_id,),
+        ).fetchone()
 
     def draft_result(self, channel_id, contact, source, contact_status, status, due):
         self.execute(
@@ -270,8 +353,10 @@ class Database:
                    contact_status=CASE WHEN contact_status IN ('Manual contact','Invalid manual email') THEN contact_status ELSE 'Unchecked' END
                    WHERE metadata<>'{}'::jsonb AND metadata_at<=now()-interval '29 days'""",
             )
-            self.execute("""UPDATE channel_matches SET video_id=NULL
-                            WHERE video_id IS NOT NULL AND matched_at<=now()-interval '29 days'""")
+            self.execute(
+                """UPDATE channel_matches SET video_id=NULL
+                            WHERE video_id IS NOT NULL AND matched_at<=now()-interval '29 days'"""
+            )
             aged = self.execute(
                 """SELECT DISTINCT m.channel_id FROM channel_matches m
                    JOIN keywords k ON k.id=m.keyword_id
@@ -304,11 +389,15 @@ class Database:
                         CASE WHEN c.selection='Excluded' THEN 2
                              WHEN c.contact_status='Verified public contact' THEN 0
                              WHEN c.selection='Qualified' THEN 1 ELSE 2 END,
-                        c.sheet_synced,c.id LIMIT %s""", (export, export, limit),
+                        c.sheet_synced,c.id LIMIT %s""",
+            (export, export, limit),
         ).fetchall()
 
     def acknowledge_channel(self, channel_id, revision):
-        self.execute("UPDATE channels SET sheet_synced=GREATEST(sheet_synced,%s) WHERE id=%s", (revision, channel_id))
+        self.execute(
+            "UPDATE channels SET sheet_synced=GREATEST(sheet_synced,%s) WHERE id=%s",
+            (revision, channel_id),
+        )
 
     def pending_runs(self, limit):
         return self.execute(
@@ -319,13 +408,17 @@ class Database:
     def enable_sender(self, enabled):
         with self.conn.transaction():
             self.lock_transaction("delivery")
-            self.execute("UPDATE sender_control SET paused=%s WHERE singleton", (not enabled,))
+            self.execute(
+                "UPDATE sender_control SET paused=%s WHERE singleton", (not enabled,)
+            )
 
     def import_approvals(self, approvals):
         with self.conn.transaction():
             self.lock_transaction("delivery")
-            self.execute("UPDATE approvals SET revoked_at=now() WHERE revoked_at IS NULL AND NOT (draft_id=ANY(%s))",
-                         (list(approvals),))
+            self.execute(
+                "UPDATE approvals SET revoked_at=now() WHERE revoked_at IS NULL AND NOT (draft_id=ANY(%s))",
+                (list(approvals),),
+            )
             for draft_id, decision in approvals.items():
                 self.execute(
                     """INSERT INTO approvals (draft_id,eligibility_evidence)
@@ -333,8 +426,13 @@ class Database:
                        ON CONFLICT (draft_id) DO UPDATE SET revoked_at=NULL,approved_at=now()
                        WHERE approvals.revoked_at IS NOT NULL AND approvals.eligibility_evidence=%s
                          AND excluded.eligibility_evidence=%s""",
-                    (decision["evidence"], draft_id, decision["token"],
-                     INLINE_APPROVAL_EVIDENCE, INLINE_APPROVAL_EVIDENCE),
+                    (
+                        decision["evidence"],
+                        draft_id,
+                        decision["token"],
+                        INLINE_APPROVAL_EVIDENCE,
+                        INLINE_APPROVAL_EVIDENCE,
+                    ),
                 )
                 self.execute(
                     """UPDATE approvals SET revoked_at=now() WHERE draft_id=%s AND revoked_at IS NULL
@@ -363,10 +461,15 @@ class Database:
     def claim(self, draft_id, days, cap):
         with self.conn.transaction():
             self.lock_transaction("delivery")
-            if self.execute("SELECT paused FROM sender_control WHERE singleton").fetchone()["paused"]:
+            if self.execute(
+                "SELECT paused FROM sender_control WHERE singleton"
+            ).fetchone()["paused"]:
                 return None
-            self.execute("""SELECT c.id FROM channels c JOIN drafts d ON d.channel_id=c.id
-                            WHERE d.id=%s FOR UPDATE OF c""", (draft_id,)).fetchone()
+            self.execute(
+                """SELECT c.id FROM channels c JOIN drafts d ON d.channel_id=c.id
+                            WHERE d.id=%s FOR UPDATE OF c""",
+                (draft_id,),
+            ).fetchone()
             count = self.execute(
                 """SELECT count(*) AS count FROM send_attempts
                    WHERE (claimed_at AT TIME ZONE 'UTC')::date=(now() AT TIME ZONE 'UTC')::date"""
@@ -389,7 +492,10 @@ class Database:
                 (status, gmail_id, reason, draft_id),
             ).fetchone()
             if row:
-                self.execute("UPDATE channels SET sheet_revision=sheet_revision+1 WHERE id=%s", (row["channel_id"],))
+                self.execute(
+                    "UPDATE channels SET sheet_revision=sheet_revision+1 WHERE id=%s",
+                    (row["channel_id"],),
+                )
 
     def expire_claims(self):
         with self.conn.transaction():
@@ -411,10 +517,15 @@ class Database:
             ).fetchone()
             if not row:
                 raise ApiError("sender", "no_uncertain_send_for_draft")
-            self.execute("UPDATE channels SET sheet_revision=sheet_revision+1 WHERE id=%s", (row["channel_id"],))
+            self.execute(
+                "UPDATE channels SET sheet_revision=sheet_revision+1 WHERE id=%s",
+                (row["channel_id"],),
+            )
 
     def suppress(self, recipient):
         with self.conn.transaction():
             self.lock_transaction("delivery")
-            self.execute("INSERT INTO suppressions (normalized_recipient) VALUES (%s) ON CONFLICT DO NOTHING",
-                         (recipient,))
+            self.execute(
+                "INSERT INTO suppressions (normalized_recipient) VALUES (%s) ON CONFLICT DO NOTHING",
+                (recipient,),
+            )

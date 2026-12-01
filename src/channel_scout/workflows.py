@@ -8,8 +8,26 @@ from uuid import uuid4
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
-from .domain import BUSINESS_EMAIL, URL, business_emails, classify, classify_activity, fingerprint, location_result, parse_keywords, place_text, text, validate_draft
-from .integrations import ApiError, KEYWORD_LAST, SYSTEM_PROMPT, public_contact_urls, read_contact_page
+from .domain import (
+    BUSINESS_EMAIL,
+    URL,
+    business_emails,
+    classify,
+    classify_activity,
+    fingerprint,
+    location_result,
+    parse_keywords,
+    place_text,
+    text,
+    validate_draft,
+)
+from .integrations import (
+    ApiError,
+    KEYWORD_LAST,
+    SYSTEM_PROMPT,
+    public_contact_urls,
+    read_contact_page,
+)
 
 
 class DiscoveryState(TypedDict, total=False):
@@ -37,7 +55,10 @@ def repeated_video_contact(channel_id, video_ids, descriptions):
     if len(matches) == 1:
         email, sources = next(iter(matches.items()))
         if len(sources) >= 2:
-            return {"email": email, "source": f"https://www.youtube.com/watch?v={sources[0]}"}
+            return {
+                "email": email,
+                "source": f"https://www.youtube.com/watch?v={sources[0]}",
+            }
     return None
 
 
@@ -64,16 +85,30 @@ def discovery_graph(db, youtube, activity_enabled, now):
             country = text(snippet.get("country"), 2).upper()
             description = str(snippet.get("description") or "")[:5000]
             location, location_reason = location_result(country, description, criteria)
-            selection, reason = classify(subscribers, statistics.get("hiddenSubscriberCount", False),
-                                         country, "", False, criteria)
+            selection, reason = classify(
+                subscribers,
+                statistics.get("hiddenSubscriberCount", False),
+                country,
+                "",
+                False,
+                criteria,
+            )
             if location == "Outside target":
                 selection, reason = "Excluded", location_reason
             elif location == "Unverified" and selection != "Excluded":
-                selection = "Excluded" if criteria.get("location_policy") == "confirmed only" else "Needs Review"
+                selection = (
+                    "Excluded"
+                    if criteria.get("location_policy") == "confirmed only"
+                    else "Needs Review"
+                )
                 reason = location_reason
             elif selection == "Qualified" and location_reason:
                 reason = location_reason
-            playlist = item.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
+            playlist = (
+                item.get("contentDetails", {})
+                .get("relatedPlaylists", {})
+                .get("uploads")
+            )
             activity = "Unknown"
             publishes, upload_titles, upload_ids = [], [], []
             if selection == "Qualified" and playlist:
@@ -84,32 +119,58 @@ def discovery_graph(db, youtube, activity_enabled, now):
                     if activity_enabled:
                         activity = classify_activity(publishes, complete, now)
                 except ApiError as error:
-                    if error.code in {"daily_quota", "job_deadline"} or error.status in {401, 403}:
+                    if error.code in {
+                        "daily_quota",
+                        "job_deadline",
+                    } or error.status in {401, 403}:
                         raise
                 except ValueError:
                     publishes = []
             if selection == "Qualified" and activity_enabled:
-                selection, reason = classify(subscribers, False, country, activity, True, criteria)
+                selection, reason = classify(
+                    subscribers, False, country, activity, True, criteria
+                )
                 if selection == "Qualified" and location_reason:
                     reason = location_reason
             details = {
                 "title": text(snippet.get("title"), 150),
                 "description": description,
-                "country": country, "subscribers": subscribers, "activity": activity if activity_enabled else "",
-                "publications": publishes[:4], "recent_upload_titles": upload_titles,
-                "content_format": "Unknown", "upload_format": "Unknown",
+                "country": country,
+                "subscribers": subscribers,
+                "activity": activity if activity_enabled else "",
+                "publications": publishes[:4],
+                "recent_upload_titles": upload_titles,
+                "content_format": "Unknown",
+                "upload_format": "Unknown",
             }
-            addresses = business_emails(description) if selection != "Excluded" else set()
+            addresses = (
+                business_emails(description) if selection != "Excluded" else set()
+            )
             public_email = next(iter(addresses)) if len(addresses) == 1 else None
             if selection == "Qualified" and not addresses and len(upload_ids) >= 2:
                 video_candidates[channel_id] = upload_ids
-            records.append(dict(id=channel_id, metadata=details, selection=selection, reason=reason,
-                                match=state["matches"][channel_id], location_match=location, public_email=public_email))
+            records.append(
+                dict(
+                    id=channel_id,
+                    metadata=details,
+                    selection=selection,
+                    reason=reason,
+                    match=state["matches"][channel_id],
+                    location_match=location,
+                    public_email=public_email,
+                )
+            )
         if video_candidates:
-            ids = list(dict.fromkeys(video for group in video_candidates.values() for video in group))
+            ids = list(
+                dict.fromkeys(
+                    video for group in video_candidates.values() for video in group
+                )
+            )
             descriptions = youtube.public_video_descriptions(ids)
             for row in records:
-                contact = repeated_video_contact(row["id"], video_candidates.get(row["id"], []), descriptions)
+                contact = repeated_video_contact(
+                    row["id"], video_candidates.get(row["id"], []), descriptions
+                )
                 if contact:
                     row["public_email"] = contact["email"]
                     row["public_email_source"] = contact["source"]
@@ -120,7 +181,12 @@ def discovery_graph(db, youtube, activity_enabled, now):
         return {"new_ids": db.ingest(state["keyword"], state["records"])}
 
     graph = StateGraph(DiscoveryState)
-    for name, node in (("search", search), ("metadata", metadata), ("filter", filter_channels), ("persist", persist)):
+    for name, node in (
+        ("search", search),
+        ("metadata", metadata),
+        ("filter", filter_channels),
+        ("persist", persist),
+    ):
         graph.add_node(name, node)
     graph.add_edge(START, "search")
     graph.add_edge("search", "metadata")
@@ -130,15 +196,20 @@ def discovery_graph(db, youtube, activity_enabled, now):
     return graph.compile()
 
 
-def run_discovery(db, sheets, youtube, activity_enabled, limit, report, *, rolling=False, now=None):
+def run_discovery(
+    db, sheets, youtube, activity_enabled, limit, report, *, rolling=False, now=None
+):
     now = now or datetime.now(timezone.utc)
     keywords, invalid = parse_keywords(sheets.rows(f"'Keywords'!A1:{KEYWORD_LAST}"))
     due = db.keywords(keywords)
     if rolling:
         # 72 normal slots and up to 12 extra searches leave room in the 90-call daily budget.
-        extra_search_slot = (now.hour % 2 == 0 and now.minute < 20)
+        extra_search_slot = now.hour % 2 == 0 and now.minute < 20
         limit = min(limit, 2 if extra_search_slot else 1)
-    modes = Counter((row["niche"].casefold(), row["query"].casefold(), fingerprint(row["criteria"])) for row in keywords)
+    modes = Counter(
+        (row["niche"].casefold(), row["query"].casefold(), fingerprint(row["criteria"]))
+        for row in keywords
+    )
     graph = discovery_graph(db, youtube, activity_enabled, now)
     totals = {}
     raw = deferred = errors = 0
@@ -147,7 +218,11 @@ def run_discovery(db, sheets, youtube, activity_enabled, limit, report, *, rolli
     details = []
     rank = {"Excluded": 0, "Needs Review": 1, "Qualified": 2}
     for keyword in due[:limit]:
-        pair = (keyword["niche"].casefold(), keyword["query"].casefold(), fingerprint(keyword["criteria"]))
+        pair = (
+            keyword["niche"].casefold(),
+            keyword["query"].casefold(),
+            fingerprint(keyword["criteria"]),
+        )
         pages = 3 if modes[pair] == 1 else 2 if keyword["mode"] == "channel" else 1
         if rolling:
             pages = 1
@@ -161,7 +236,9 @@ def run_discovery(db, sheets, youtube, activity_enabled, limit, report, *, rolli
             if error.status in {400, 401, 403} and not error.retryable:
                 raise
             errors += 1
-            delay = max(error.delay, min(3600, 15 * 60 * 2 ** min(keyword["failures"], 3)))
+            delay = max(
+                error.delay, min(3600, 15 * 60 * 2 ** min(keyword["failures"], 3))
+            )
             db.schedule_keyword(keyword["id"], now + timedelta(seconds=delay), False)
             details.append({"keyword_id": keyword["id"], "error": error.code})
             continue
@@ -175,18 +252,35 @@ def run_discovery(db, sheets, youtube, activity_enabled, limit, report, *, rolli
                 public_contacts.add(row["id"])
             if rank[row["selection"]] >= rank[totals.get(row["id"], "Excluded")]:
                 totals[row["id"]] = row["selection"]
-        details.append({"niche": keyword["niche"], "keyword": keyword["query"], "mode": keyword["mode"],
-                        "criteria": keyword["criteria"],
-                        "raw_hits": result["raw_hits"], "unique_candidates": len(result["matches"]),
-                        "not_available": len(result["matches"]) - len(result["records"]),
-                        "reasons": dict(Counter(row["reason"] for row in result["records"])), **results})
+        details.append(
+            {
+                "niche": keyword["niche"],
+                "keyword": keyword["query"],
+                "mode": keyword["mode"],
+                "criteria": keyword["criteria"],
+                "raw_hits": result["raw_hits"],
+                "unique_candidates": len(result["matches"]),
+                "not_available": len(result["matches"]) - len(result["records"]),
+                "reasons": dict(Counter(row["reason"] for row in result["records"])),
+                **results,
+            }
+        )
     result = Counter(totals.values())
-    report.update(raw_hits=raw, unique_channels=len(totals), qualified=result["Qualified"],
-                  needs_review=result["Needs Review"], excluded=result["Excluded"], new_leads=len(new),
-                  verified_contacts=len(public_contacts), new_public_contacts=len(new & public_contacts),
-                  already_known=max(0, result["Qualified"] - len(new)), errors=errors + invalid,
-                  deferred=deferred + (0 if rolling else max(0, len(due) - limit)),
-                  keywords_waiting=max(0, len(due) - limit) if rolling else 0, keywords=details)
+    report.update(
+        raw_hits=raw,
+        unique_channels=len(totals),
+        qualified=result["Qualified"],
+        needs_review=result["Needs Review"],
+        excluded=result["Excluded"],
+        new_leads=len(new),
+        verified_contacts=len(public_contacts),
+        new_public_contacts=len(new & public_contacts),
+        already_known=max(0, result["Qualified"] - len(new)),
+        errors=errors + invalid,
+        deferred=deferred + (0 if rolling else max(0, len(due) - limit)),
+        keywords_waiting=max(0, len(due) - limit) if rolling else 0,
+        keywords=details,
+    )
 
 
 class DraftState(TypedDict, total=False):
@@ -205,7 +299,9 @@ class DraftState(TypedDict, total=False):
 
 
 def evidence_packet(description):
-    clean = BUSINESS_EMAIL.sub("[address removed]", URL.sub("[link removed]", description))
+    clean = BUSINESS_EMAIL.sub(
+        "[address removed]", URL.sub("[link removed]", description)
+    )
     result = {}
     for snippet in re.split(r"[\n]+", clean):
         snippet = text(snippet, 320)
@@ -216,7 +312,6 @@ def evidence_packet(description):
     return result
 
 
-
 def channel_evidence(metadata, *, include_titles=False):
     description = evidence_packet(metadata.get("description", ""))
     if not include_titles:
@@ -224,39 +319,84 @@ def channel_evidence(metadata, *, include_titles=False):
     excerpts = [
         "Public upload title: " + title
         for entry in metadata.get("recent_upload_titles", [])[:2]
-        if len((title := text(BUSINESS_EMAIL.sub("", URL.sub("", entry)), 150)).split()) >= 3
+        if len((title := text(BUSINESS_EMAIL.sub("", URL.sub("", entry)), 150)).split())
+        >= 3
     ]
     excerpts.extend(description.values())
     return {f"source-{i}": excerpt for i, excerpt in enumerate(excerpts[:4], 1)}
 
 
 def grounded_opening(output, evidence):
-    opening = re.sub(r"^(?:hi|hello|hey|dear)\b[^\n]*\n+", "", output.body.lstrip(), flags=re.IGNORECASE)
+    opening = re.sub(
+        r"^(?:hi|hello|hey|dear)\b[^\n]*\n+",
+        "",
+        output.body.lstrip(),
+        flags=re.IGNORECASE,
+    )
     observed = " ".join(re.findall(r"\w+", place_text(opening[:320])))
-    boilerplate = {"welcome", "please", "subscribe", "channel", "youtube", "video", "videos",
-                   "latest", "thanks", "watching", "content", "here", "this", "your", "with", "from",
-                   "link", "address", "removed"}
+    boilerplate = {
+        "welcome",
+        "please",
+        "subscribe",
+        "channel",
+        "youtube",
+        "video",
+        "videos",
+        "latest",
+        "thanks",
+        "watching",
+        "content",
+        "here",
+        "this",
+        "your",
+        "with",
+        "from",
+        "link",
+        "address",
+        "removed",
+    }
     for source in output.evidence_ids:
-        words = re.findall(r"\w+", place_text(evidence[source].removeprefix("Public upload title: ")))
+        words = re.findall(
+            r"\w+", place_text(evidence[source].removeprefix("Public upload title: "))
+        )
         for phrase in zip(words, words[1:], words[2:]):
-            if (len({word for word in phrase if len(word) >= 4 and word not in boilerplate}) >= 2
-                    and f" {' '.join(phrase)} " in f" {observed} "):
+            if (
+                len(
+                    {
+                        word
+                        for word in phrase
+                        if len(word) >= 4 and word not in boilerplate
+                    }
+                )
+                >= 2
+                and f" {' '.join(phrase)} " in f" {observed} "
+            ):
                 return True
     return False
 
 
-def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_page, *, sender_name=""):
+def drafting_graph(
+    db, primary, fallback, offer, hosts, now, fetch=read_contact_page, *, sender_name=""
+):
     def contact(state):
         lead = state["lead"]
         if lead.get("contact_status") == "Manual contact":
             email = lead["contact_email"]
             previous = db.latest_draft(lead["id"])
-            unchanged = (previous and lead["draft_status"] == "Pending Approval"
-                         and previous["recipient"] == email)
+            unchanged = (
+                previous
+                and lead["draft_status"] == "Pending Approval"
+                and previous["recipient"] == email
+            )
             evidence = channel_evidence(lead["metadata"], include_titles=True)
-            return {"email": email, "contact_status": "Manual contact", "evidence": evidence,
-                    "draft_key": f"{fingerprint(lead['id'], email, evidence, offer, sender_name)}:{uuid4()}",
-                    "status": "Pending Approval" if unchanged else "", "delay_hours": 24}
+            return {
+                "email": email,
+                "contact_status": "Manual contact",
+                "evidence": evidence,
+                "draft_key": f"{fingerprint(lead['id'], email, evidence, offer, sender_name)}:{uuid4()}",
+                "status": "Pending Approval" if unchanged else "",
+                "delay_hours": 24,
+            }
 
         description = lead["metadata"].get("description", "")
         channel_url = f"https://www.youtube.com/channel/{lead['id']}"
@@ -272,45 +412,108 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
             except ApiError:
                 contact_lookup_failed = True
         if len(found) != 1:
-            label = "Conflicting contacts" if found else "Contact lookup failed" if contact_lookup_failed else "No public email"
-            return {"contact_status": label, "status": "Needs Review",
-                    "delay_hours": 1 if contact_lookup_failed else 168, "deferred": contact_lookup_failed}
+            label = (
+                "Conflicting contacts"
+                if found
+                else (
+                    "Contact lookup failed"
+                    if contact_lookup_failed
+                    else "No public email"
+                )
+            )
+            return {
+                "contact_status": label,
+                "status": "Needs Review",
+                "delay_hours": 1 if contact_lookup_failed else 168,
+                "deferred": contact_lookup_failed,
+            }
         email, source = next(iter(found.items()))
-        evidence = channel_evidence(lead["metadata"], include_titles=bool(video_contact and source == video_contact["source"]))
+        evidence = channel_evidence(
+            lead["metadata"],
+            include_titles=bool(video_contact and source == video_contact["source"]),
+        )
         previous = db.latest_draft(lead["id"])
         profile = (offer, sender_name) if sender_name else offer
-        key = fingerprint(lead["id"], email, profile, evidence, SYSTEM_PROMPT, primary.provider, primary.model,
-                          fallback.model if fallback else "")
+        key = fingerprint(
+            lead["id"],
+            email,
+            profile,
+            evidence,
+            SYSTEM_PROMPT,
+            primary.provider,
+            primary.model,
+            fallback.model if fallback else "",
+        )
         archive_updated = lead.get("archive_updated_at")
         if archive_updated:
             key = fingerprint(key, archive_updated.isoformat())
         reviewed_key = fingerprint(lead["id"], email, evidence) + ":"
-        unchanged = previous and (not archive_updated or previous["created_at"] > archive_updated) and (
-            previous["fingerprint"] == key
-            or (previous["provider"] == "human" and previous["fingerprint"].startswith(reviewed_key))
+        unchanged = (
+            previous
+            and (not archive_updated or previous["created_at"] > archive_updated)
+            and (
+                previous["fingerprint"] == key
+                or (
+                    previous["provider"] == "human"
+                    and previous["fingerprint"].startswith(reviewed_key)
+                )
+            )
         )
-        status = "Needs Review" if not evidence else "Pending Approval" if unchanged else ""
-        return {"email": email, "source": source, "contact_status": "Verified public contact", "evidence": evidence,
-                "draft_key": key, "status": status, "delay_hours": 24}
+        status = (
+            "Needs Review" if not evidence else "Pending Approval" if unchanged else ""
+        )
+        return {
+            "email": email,
+            "source": source,
+            "contact_status": "Verified public contact",
+            "evidence": evidence,
+            "draft_key": key,
+            "status": status,
+            "delay_hours": 24,
+        }
 
     def manual_template(channel):
-        channel = text(channel.replace("[address removed]", "").replace("[link removed]", ""), 100)
+        channel = text(
+            channel.replace("[address removed]", "").replace("[link removed]", ""), 100
+        )
         greet = f"Hi {channel} team," if channel else "Hi there,"
-        body = (f"{greet}\n\nI offer video editing for YouTube creators. "
-                "If you're looking for editing support for an upcoming video, "
-                "would you be open to seeing a sample of my work?")
+        body = (
+            f"{greet}\n\nI offer video editing for YouTube creators. "
+            "If you're looking for editing support for an upcoming video, "
+            "would you be open to seeing a sample of my work?"
+        )
         if sender_name:
             body += f"\n\n{sender_name}"
         evidence = {"source-1": channel or "YouTube channel"}
-        output = validate_draft(json.dumps({"status": "draft", "subject": "Video editing for your YouTube channel",
-                                            "body": body, "evidence_ids": ["source-1"]}), evidence)
-        return {"output": output.model_dump(), "provider": "template", "model": "manual-email-v1",
-                "status": "Pending Approval"}
+        output = validate_draft(
+            json.dumps(
+                {
+                    "status": "draft",
+                    "subject": "Video editing for your YouTube channel",
+                    "body": body,
+                    "evidence_ids": ["source-1"],
+                }
+            ),
+            evidence,
+        )
+        return {
+            "output": output.model_dump(),
+            "provider": "template",
+            "model": "manual-email-v1",
+            "status": "Pending Approval",
+        }
 
     def generate(state):
         model = primary
-        channel = text(BUSINESS_EMAIL.sub("[address removed]", URL.sub("[link removed]", state["lead"]["metadata"].get("title", ""))), 150)
+        channel = text(
+            BUSINESS_EMAIL.sub(
+                "[address removed]",
+                URL.sub("[link removed]", state["lead"]["metadata"].get("title", "")),
+            ),
+            150,
+        )
         manual = state["contact_status"] == "Manual contact"
+
         def unready():
             return manual_template(channel) if manual else {"status": "Needs Review"}
 
@@ -320,8 +523,11 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
         while tries < 2:
             tries += 1
             try:
-                raw = (model.draft(offer, channel, state["evidence"], manual=True) if manual
-                       else model.draft(offer, channel, state["evidence"]))
+                raw = (
+                    model.draft(offer, channel, state["evidence"], manual=True)
+                    if manual
+                    else model.draft(offer, channel, state["evidence"])
+                )
             except ApiError as error:
                 if not error.retryable:
                     if manual:
@@ -332,7 +538,11 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
                     continue
                 if manual:
                     return unready()
-                return {"status": "Draft deferred", "deferred": True, "delay_hours": max(1, error.delay / 3600)}
+                return {
+                    "status": "Draft deferred",
+                    "deferred": True,
+                    "delay_hours": max(1, error.delay / 3600),
+                }
             try:
                 output = validate_draft(raw, state["evidence"])
             except ValidationError:
@@ -353,8 +563,12 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
                     output = validate_draft(output.model_dump_json(), state["evidence"])
                 except ValueError:
                     return unready()
-            return {"output": output.model_dump(), "provider": model.provider, "model": model.model,
-                    "status": "Pending Approval"}
+            return {
+                "output": output.model_dump(),
+                "provider": model.provider,
+                "model": model.model,
+                "status": "Pending Approval",
+            }
         return unready()
 
     def persist(state):
@@ -363,10 +577,22 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
         channel_id = state["lead"]["id"]
         with db.conn.transaction():
             if "output" in state:
-                db.save_draft(channel_id, state["email"], DraftOutput.model_validate(state["output"]),
-                              state["draft_key"], state["provider"], state["model"])
-            db.draft_result(channel_id, state.get("email"), state.get("source"), state["contact_status"], state["status"],
-                            now + timedelta(hours=state.get("delay_hours", 24)))
+                db.save_draft(
+                    channel_id,
+                    state["email"],
+                    DraftOutput.model_validate(state["output"]),
+                    state["draft_key"],
+                    state["provider"],
+                    state["model"],
+                )
+            db.draft_result(
+                channel_id,
+                state.get("email"),
+                state.get("source"),
+                state["contact_status"],
+                state["status"],
+                now + timedelta(hours=state.get("delay_hours", 24)),
+            )
         return {}
 
     graph = StateGraph(DraftState)
@@ -374,20 +600,44 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
     graph.add_node("generate", generate)
     graph.add_node("persist", persist)
     graph.add_edge(START, "contact")
-    graph.add_conditional_edges("contact", lambda state: "persist" if state["status"] else "generate",
-                                {"persist": "persist", "generate": "generate"})
+    graph.add_conditional_edges(
+        "contact",
+        lambda state: "persist" if state["status"] else "generate",
+        {"persist": "persist", "generate": "generate"},
+    )
     graph.add_edge("generate", "persist")
     graph.add_edge("persist", END)
     return graph.compile()
 
 
-def run_drafting(db, primary, fallback, offer, approved_hosts, limit, report, refresh=False, *, sender_name=""):
-    graph = drafting_graph(db, primary, fallback, offer, approved_hosts, datetime.now(timezone.utc),
-                           sender_name=sender_name)
+def run_drafting(
+    db,
+    primary,
+    fallback,
+    offer,
+    approved_hosts,
+    limit,
+    report,
+    refresh=False,
+    *,
+    sender_name="",
+):
+    graph = drafting_graph(
+        db,
+        primary,
+        fallback,
+        offer,
+        approved_hosts,
+        datetime.now(timezone.utc),
+        sender_name=sender_name,
+    )
     for lead in db.drafting_queue(limit, refresh):
         result = graph.invoke({"lead": lead})
         for name, matches in (
-            ("verified_contacts", result["contact_status"] == "Verified public contact"),
+            (
+                "verified_contacts",
+                result["contact_status"] == "Verified public contact",
+            ),
             ("drafts_created", "output" in result),
             ("needs_review", result["status"] == "Needs Review"),
             ("deferred", result.get("deferred", False)),

@@ -17,7 +17,15 @@ from google.auth.transport.requests import Request
 from google.oauth2 import credentials, service_account
 
 from .config import ConfigError
-from .domain import BUSINESS_EMAIL, CHANNEL_ID, DraftOutput, URL, business_emails, search_topic, text
+from .domain import (
+    BUSINESS_EMAIL,
+    CHANNEL_ID,
+    DraftOutput,
+    URL,
+    business_emails,
+    search_topic,
+    text,
+)
 
 
 class ApiError(Exception):
@@ -37,7 +45,9 @@ def parse_response(service: str, response: httpx.Response) -> dict:
         return result
     error = result.get("error", {}) if isinstance(result, dict) else {}
     reasons = error.get("errors", []) if isinstance(error, dict) else []
-    reason = reasons[0].get("reason") if reasons and isinstance(reasons[0], dict) else ""
+    reason = (
+        reasons[0].get("reason") if reasons and isinstance(reasons[0], dict) else ""
+    )
     try:
         delay = max(0, int(response.headers.get("Retry-After", 0)))
     except ValueError:
@@ -72,8 +82,12 @@ class YouTube:
     def get(self, endpoint, **params):
         bucket = "search" if endpoint == "search" else "general"
         return request(
-            self.client, "youtube", "GET", f"https://www.googleapis.com/youtube/v3/{endpoint}",
-            params={**params, "key": self.key}, before=lambda: self.reserve(bucket),
+            self.client,
+            "youtube",
+            "GET",
+            f"https://www.googleapis.com/youtube/v3/{endpoint}",
+            params={**params, "key": self.key},
+            before=lambda: self.reserve(bucket),
         )
 
     def search(self, keywords, pages):
@@ -83,12 +97,21 @@ class YouTube:
         query = search_topic(keywords["query"], keywords.get("criteria", {}))
         ordering = {"order": "date"} if keywords.get("recent_first") else {}
         for _ in range(pages):
-            response = self.get("search", part="snippet", type=keywords["mode"], q=query,
-                                maxResults=50, **ordering, **({"pageToken": token} if token else {}))
+            response = self.get(
+                "search",
+                part="snippet",
+                type=keywords["mode"],
+                q=query,
+                maxResults=50,
+                **ordering,
+                **({"pageToken": token} if token else {}),
+            )
             for item in response.get("items", []):
                 hits += 1
                 ids = item.get("id", {})
-                channel_id = ids.get("channelId") or item.get("snippet", {}).get("channelId", "")
+                channel_id = ids.get("channelId") or item.get("snippet", {}).get(
+                    "channelId", ""
+                )
                 if CHANNEL_ID.fullmatch(channel_id):
                     matches.setdefault(channel_id, ids.get("videoId"))
             token = response.get("nextPageToken")
@@ -99,8 +122,14 @@ class YouTube:
     def channels(self, channel_ids):
         items = []
         for position in range(0, len(channel_ids), 50):
-            batch = channel_ids[position:position + 50]
-            items.extend(self.get("channels", part="snippet,statistics,contentDetails", id=",".join(batch)).get("items", []))
+            batch = channel_ids[position : position + 50]
+            items.extend(
+                self.get(
+                    "channels",
+                    part="snippet,statistics,contentDetails",
+                    id=",".join(batch),
+                ).get("items", [])
+            )
         return items
 
     def uploads(self, playlist, *, page_limit=3):
@@ -108,13 +137,22 @@ class YouTube:
         titles = {}
         token = ""
         for _ in range(page_limit):
-            response = self.get("playlistItems", part="contentDetails,status,snippet", maxResults=50,
-                                fields="nextPageToken,items(contentDetails(videoId,videoPublishedAt),status(privacyStatus),snippet(title))",
-                                playlistId=playlist, **({"pageToken": token} if token else {}))
+            response = self.get(
+                "playlistItems",
+                part="contentDetails,status,snippet",
+                maxResults=50,
+                fields="nextPageToken,items(contentDetails(videoId,videoPublishedAt),status(privacyStatus),snippet(title))",
+                playlistId=playlist,
+                **({"pageToken": token} if token else {}),
+            )
             for item in response.get("items", []):
                 details = item.get("contentDetails", {})
                 privacy = item.get("status", {}).get("privacyStatus")
-                if privacy == "public" and details.get("videoId") and details.get("videoPublishedAt"):
+                if (
+                    privacy == "public"
+                    and details.get("videoId")
+                    and details.get("videoPublishedAt")
+                ):
                     video_id = details["videoId"]
                     result[video_id] = details["videoPublishedAt"]
                     title = text(item.get("snippet", {}).get("title"), 150)
@@ -124,16 +162,29 @@ class YouTube:
             if not token:
                 break
         latest = sorted(result, key=result.__getitem__, reverse=True)[:3]
-        return list(result.values()), not token, [titles[video_id] for video_id in latest if video_id in titles], latest
+        return (
+            list(result.values()),
+            not token,
+            [titles[video_id] for video_id in latest if video_id in titles],
+            latest,
+        )
 
     def public_video_descriptions(self, video_ids):
         items = {}
         for position in range(0, len(video_ids), 50):
-            batch = video_ids[position:position + 50]
-            result = self.get("videos", part="snippet,status", id=",".join(batch),
-                              fields="items(id,snippet(channelId,description),status(privacyStatus))")
-            items.update((item["id"], item["snippet"]) for item in result.get("items", [])
-                         if item.get("status", {}).get("privacyStatus") == "public" and "snippet" in item)
+            batch = video_ids[position : position + 50]
+            result = self.get(
+                "videos",
+                part="snippet,status",
+                id=",".join(batch),
+                fields="items(id,snippet(channelId,description),status(privacyStatus))",
+            )
+            items.update(
+                (item["id"], item["snippet"])
+                for item in result.get("items", [])
+                if item.get("status", {}).get("privacyStatus") == "public"
+                and "snippet" in item
+            )
         return items
 
 
@@ -153,10 +204,16 @@ class GoogleToken:
     def sheets(cls, settings):
         try:
             info = json.loads(settings.require("GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON"))
-            if not isinstance(info, dict) or info.get("token_uri") != "https://oauth2.googleapis.com/token":
-                raise ValueError("Unexpected service account credential type or token endpoint")
+            if (
+                not isinstance(info, dict)
+                or info.get("token_uri") != "https://oauth2.googleapis.com/token"
+            ):
+                raise ValueError(
+                    "Unexpected service account credential type or token endpoint"
+                )
             account = service_account.Credentials.from_service_account_info(
-                info, scopes=["https://www.googleapis.com/auth/spreadsheets"],
+                info,
+                scopes=["https://www.googleapis.com/auth/spreadsheets"],
             )
         except (ValueError, TypeError, KeyError, GoogleAuthError, AttributeError):
             raise ConfigError("Invalid GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON") from None
@@ -164,27 +221,59 @@ class GoogleToken:
 
     @classmethod
     def gmail(cls, settings):
-        return cls(credentials.Credentials(
-            token=None,
-            refresh_token=settings.require("GMAIL_OAUTH_REFRESH_TOKEN"),
-            client_id=settings.require("GMAIL_OAUTH_CLIENT_ID"),
-            client_secret=settings.require("GMAIL_OAUTH_CLIENT_SECRET"),
-            token_uri="https://oauth2.googleapis.com/token",
-            scopes=["https://www.googleapis.com/auth/gmail.send"],
-        ))
+        return cls(
+            credentials.Credentials(
+                token=None,
+                refresh_token=settings.require("GMAIL_OAUTH_REFRESH_TOKEN"),
+                client_id=settings.require("GMAIL_OAUTH_CLIENT_ID"),
+                client_secret=settings.require("GMAIL_OAUTH_CLIENT_SECRET"),
+                token_uri="https://oauth2.googleapis.com/token",
+                scopes=["https://www.googleapis.com/auth/gmail.send"],
+            )
+        )
 
 
 LEAD_HEADERS = [
-    "Channel ID", "Channel", "Channel URL", "Niches", "Matched Keywords", "Search Mode",
-    "Content Format", "Upload Format", "Subscribers", "Country", "Recent Activity",
-    "Selection Status", "Selection Reason", "Contact Status", "Contact Email",
-    "Contact Source URL", "Draft Status", "Outreach Status", "Subject", "Draft Body",
-    "Draft ID", "Review Token", "Sent At", "Target Area", "Location Match", "Priority",
+    "Channel ID",
+    "Channel",
+    "Channel URL",
+    "Niches",
+    "Matched Keywords",
+    "Search Mode",
+    "Content Format",
+    "Upload Format",
+    "Subscribers",
+    "Country",
+    "Recent Activity",
+    "Selection Status",
+    "Selection Reason",
+    "Contact Status",
+    "Contact Email",
+    "Contact Source URL",
+    "Draft Status",
+    "Outreach Status",
+    "Subject",
+    "Draft Body",
+    "Draft ID",
+    "Review Token",
+    "Sent At",
+    "Target Area",
+    "Location Match",
+    "Priority",
 ]
 LEAD_LAST = "Z"
 KEYWORD_HEADERS = [
-    "Niche", "Keyword", "Enabled", "Search Mode", "Target Format", "Country", "City / Town",
-    "Location Policy", "Min Subscribers", "Max Subscribers", "Excluded Countries",
+    "Niche",
+    "Keyword",
+    "Enabled",
+    "Search Mode",
+    "Target Format",
+    "Country",
+    "City / Town",
+    "Location Policy",
+    "Min Subscribers",
+    "Max Subscribers",
+    "Excluded Countries",
 ]
 KEYWORD_LAST = "K"
 PRIORITY_FILLS = {
@@ -196,10 +285,23 @@ PRIORITY_FILLS = {
 APPROVAL_HEADERS = ["Draft ID", "Review Token", "Decision", "Eligibility Evidence"]
 INLINE_APPROVAL_HEADER = "Approval"
 INLINE_APPROVAL_PROTECTION = "ChannelScout approval editors"
-INLINE_APPROVAL_EVIDENCE = "Workbook owner certified recipient eligibility when selecting Approved."
+INLINE_APPROVAL_EVIDENCE = (
+    "Workbook owner certified recipient eligibility when selecting Approved."
+)
 RUN_HEADERS = [
-    "Run ID", "Job", "Started At", "Finished At", "Status", "Raw Hits", "Unique Channels",
-    "Qualified", "Needs Review", "Excluded", "New Leads", "Verified Contacts", "Details",
+    "Run ID",
+    "Job",
+    "Started At",
+    "Finished At",
+    "Status",
+    "Raw Hits",
+    "Unique Channels",
+    "Qualified",
+    "Needs Review",
+    "Excluded",
+    "New Leads",
+    "Verified Contacts",
+    "Details",
 ]
 
 
@@ -212,81 +314,180 @@ class Sheets:
         self.url = f"https://sheets.googleapis.com/v4/spreadsheets/{sheet_id}"
 
     def rows(self, a1, *, params=None):
-        return request(self.client, "sheets", "GET", f"{self.url}/values/{quote(a1, safe='')}",
-                       headers=self.token.headers(), params=params).get("values", [])
+        return request(
+            self.client,
+            "sheets",
+            "GET",
+            f"{self.url}/values/{quote(a1, safe='')}",
+            headers=self.token.headers(),
+            params=params,
+        ).get("values", [])
 
     def put(self, a1, values):
-        return request(self.client, "sheets", "PUT", f"{self.url}/values/{quote(a1, safe='')}",
-                       attempts=1, headers=self.token.headers(), params={"valueInputOption": "RAW"},
-                       json={"values": values})
+        return request(
+            self.client,
+            "sheets",
+            "PUT",
+            f"{self.url}/values/{quote(a1, safe='')}",
+            attempts=1,
+            headers=self.token.headers(),
+            params={"valueInputOption": "RAW"},
+            json={"values": values},
+        )
 
     def append(self, tab, values):
-        return request(self.client, "sheets", "POST", f"{self.url}/values/{quote(tab, safe='')}:append",
-                       attempts=1, headers=self.token.headers(),
-                       params={"valueInputOption": "RAW", "insertDataOption": "OVERWRITE"}, json={"values": values})
+        return request(
+            self.client,
+            "sheets",
+            "POST",
+            f"{self.url}/values/{quote(tab, safe='')}:append",
+            attempts=1,
+            headers=self.token.headers(),
+            params={"valueInputOption": "RAW", "insertDataOption": "OVERWRITE"},
+            json={"values": values},
+        )
 
     def put_batch(self, rows):
-        return request(self.client, "sheets", "POST", f"{self.url}/values:batchUpdate",
-                       attempts=1, headers=self.token.headers(), json={"valueInputOption": "RAW", "data": rows})
+        return request(
+            self.client,
+            "sheets",
+            "POST",
+            f"{self.url}/values:batchUpdate",
+            attempts=1,
+            headers=self.token.headers(),
+            json={"valueInputOption": "RAW", "data": rows},
+        )
 
     def batch_update(self, requests):
-        return request(self.client, "sheets", "POST", self.url + ":batchUpdate", attempts=1,
-                       headers=self.token.headers(), json={"requests": requests})
+        return request(
+            self.client,
+            "sheets",
+            "POST",
+            self.url + ":batchUpdate",
+            attempts=1,
+            headers=self.token.headers(),
+            json={"requests": requests},
+        )
 
     def metadata(self):
-        return request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
-                       params={"fields": "sheets(properties(sheetId,title),basicFilter,protectedRanges(description,editors,range,warningOnly,requestingUserCanEdit,unprotectedRanges))"})
+        return request(
+            self.client,
+            "sheets",
+            "GET",
+            self.url,
+            headers=self.token.headers(),
+            params={
+                "fields": "sheets(properties(sheetId,title),basicFilter,protectedRanges(description,editors,range,warningOnly,requestingUserCanEdit,unprotectedRanges))"
+            },
+        )
 
     def ensure_rows(self, tab, minimum):
-        data = request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
-                       params={"fields": "sheets(properties(title,sheetId,gridProperties(rowCount)))"})
-        item = next((entry["properties"] for entry in data.get("sheets", [])
-                     if entry["properties"]["title"] == tab), None)
+        data = request(
+            self.client,
+            "sheets",
+            "GET",
+            self.url,
+            headers=self.token.headers(),
+            params={
+                "fields": "sheets(properties(title,sheetId,gridProperties(rowCount)))"
+            },
+        )
+        item = next(
+            (
+                entry["properties"]
+                for entry in data.get("sheets", [])
+                if entry["properties"]["title"] == tab
+            ),
+            None,
+        )
         if item is None:
             raise ApiError("sheets", "sheet_missing")
         missing = minimum - item["gridProperties"]["rowCount"]
         if missing > 0:
             start = item["gridProperties"]["rowCount"]
-            requests = [{"appendDimension": {
-                "sheetId": item["sheetId"], "dimension": "ROWS", "length": missing}}]
+            requests = [
+                {
+                    "appendDimension": {
+                        "sheetId": item["sheetId"],
+                        "dimension": "ROWS",
+                        "length": missing,
+                    }
+                }
+            ]
             if tab == "Leads" and self.rows("'Leads'!AA4") == [["Add / edit email"]]:
                 requests.append(self.lead_email_links(item["sheetId"], start, minimum))
-            request(self.client, "sheets", "POST", self.url + ":batchUpdate", attempts=1,
-                    headers=self.token.headers(), json={"requests": requests})
+            request(
+                self.client,
+                "sheets",
+                "POST",
+                self.url + ":batchUpdate",
+                attempts=1,
+                headers=self.token.headers(),
+                json={"requests": requests},
+            )
 
     def lead_email_links(self, sheet_id, start, end):
         base = f"https://docs.google.com/spreadsheets/d/{self.url.rsplit('/', 1)[-1]}/edit#gid={sheet_id}"
         # Column AE holds the channel ID from the sorted review view. BI holds stable input IDs.
         row = start + 1
-        formula = (f'=IF(AE{row}="","",IFNA(HYPERLINK("{base}&range=BK"&'
-                   f'(MATCH(AE{row},$BI$5:$BI,0)+4),"Add / edit"),""))')
-        return {"repeatCell": {
-            "range": {"sheetId": sheet_id, "startRowIndex": start, "endRowIndex": end,
-                      "startColumnIndex": 26, "endColumnIndex": 27},
-            "cell": {"userEnteredValue": {"formulaValue": formula}},
-            "fields": "userEnteredValue",
-        }}
+        formula = (
+            f'=IF(AE{row}="","",IFNA(HYPERLINK("{base}&range=BK"&'
+            f'(MATCH(AE{row},$BI$5:$BI,0)+4),"Add / edit"),""))'
+        )
+        return {
+            "repeatCell": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": start,
+                    "endRowIndex": end,
+                    "startColumnIndex": 26,
+                    "endColumnIndex": 27,
+                },
+                "cell": {"userEnteredValue": {"formulaValue": formula}},
+                "fields": "userEnteredValue",
+            }
+        }
 
     def setup_headers(self):
-        for tab, last, expected in (("Keywords", KEYWORD_LAST, KEYWORD_HEADERS),
-                                    ("Leads", LEAD_LAST, LEAD_HEADERS), ("Run Log", "M", RUN_HEADERS)):
+        for tab, last, expected in (
+            ("Keywords", KEYWORD_LAST, KEYWORD_HEADERS),
+            ("Leads", LEAD_LAST, LEAD_HEADERS),
+            ("Run Log", "M", RUN_HEADERS),
+        ):
             rows = self.rows(f"'{tab}'!A1:{last}1")
             current = rows[0] if rows else []
             if current == expected:
                 continue
-            if current != expected[:len(current)]:
+            if current != expected[: len(current)]:
                 raise ApiError("sheets", "unexpected_headers")
             self.put(f"'{tab}'!A1:{last}1", [expected])
 
     def setup_priority_colors(self):
-        data = request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
-                       params={"fields": "sheets(properties(sheetId,title),conditionalFormats)"})
-        leads = next((tab for tab in data.get("sheets", []) if tab["properties"]["title"] == "Leads"), None)
+        data = request(
+            self.client,
+            "sheets",
+            "GET",
+            self.url,
+            headers=self.token.headers(),
+            params={"fields": "sheets(properties(sheetId,title),conditionalFormats)"},
+        )
+        leads = next(
+            (
+                tab
+                for tab in data.get("sheets", [])
+                if tab["properties"]["title"] == "Leads"
+            ),
+            None,
+        )
         if not leads:
             raise ApiError("sheets", "lead_tab_missing")
         sheet_id = leads["properties"]["sheetId"]
-        span = {"sheetId": sheet_id, "startRowIndex": 1, "startColumnIndex": 0,
-                "endColumnIndex": len(LEAD_HEADERS)}
+        span = {
+            "sheetId": sheet_id,
+            "startRowIndex": 1,
+            "startColumnIndex": 0,
+            "endColumnIndex": len(LEAD_HEADERS),
+        }
         rules = leads.get("conditionalFormats", [])
         owned = set(PRIORITY_FILLS) | {'=$L2="Qualified"', '=$L2="Needs Review"'}
         positions = {}
@@ -296,52 +497,107 @@ class Sheets:
             ranges = rule.get("ranges", [])
             if formula in owned and len(ranges) == 1:
                 current = ranges[0]
-                if (current.get("sheetId") == sheet_id and current.get("startRowIndex") == 1
-                        and current.get("startColumnIndex", 0) == 0 and current.get("endColumnIndex") in {20, 26}):
+                if (
+                    current.get("sheetId") == sheet_id
+                    and current.get("startRowIndex") == 1
+                    and current.get("startColumnIndex", 0) == 0
+                    and current.get("endColumnIndex") in {20, 26}
+                ):
                     positions[index] = formula
         if list(positions.values()) == list(PRIORITY_FILLS) and all(
-            rules[index]["ranges"][0].get("endColumnIndex") == len(LEAD_HEADERS) for index in positions
+            rules[index]["ranges"][0].get("endColumnIndex") == len(LEAD_HEADERS)
+            for index in positions
         ):
             return
-        changes = [{"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": index}}
-                   for index in reversed(positions)]
+        changes = [
+            {"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": index}}
+            for index in reversed(positions)
+        ]
         for index, (formula, color) in enumerate(PRIORITY_FILLS.items()):
-            changes.append({"addConditionalFormatRule": {"index": index, "rule": {"ranges": [span],
-                "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": formula}]},
-                                "format": {"backgroundColorStyle": {"rgbColor": color}}}}}})
-        request(self.client, "sheets", "POST", f"{self.url}:batchUpdate", attempts=1,
-                headers=self.token.headers(), json={"requests": changes})
+            changes.append(
+                {
+                    "addConditionalFormatRule": {
+                        "index": index,
+                        "rule": {
+                            "ranges": [span],
+                            "booleanRule": {
+                                "condition": {
+                                    "type": "CUSTOM_FORMULA",
+                                    "values": [{"userEnteredValue": formula}],
+                                },
+                                "format": {"backgroundColorStyle": {"rgbColor": color}},
+                            },
+                        },
+                    }
+                }
+            )
+        request(
+            self.client,
+            "sheets",
+            "POST",
+            f"{self.url}:batchUpdate",
+            attempts=1,
+            headers=self.token.headers(),
+            json={"requests": changes},
+        )
 
     def inline_approval_cells(self):
-        data = request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
-                       params={"ranges": "Leads!AE5:AL", "fields":
-                               "sheets(data(rowData(values(userEnteredValue,note))) )".replace(" ", "")})
-        return [row.get("values", []) for row in data["sheets"][0]["data"][0].get("rowData", [])]
+        data = request(
+            self.client,
+            "sheets",
+            "GET",
+            self.url,
+            headers=self.token.headers(),
+            params={
+                "ranges": "Leads!AE5:AL",
+                "fields": "sheets(data(rowData(values(userEnteredValue,note))) )".replace(
+                    " ", ""
+                ),
+            },
+        )
+        return [
+            row.get("values", [])
+            for row in data["sheets"][0]["data"][0].get("rowData", [])
+        ]
 
     def verified_approvals(self):
-        tabs = {sheet["properties"]["title"]: sheet for sheet in self.metadata().get("sheets", [])}
+        tabs = {
+            sheet["properties"]["title"]: sheet
+            for sheet in self.metadata().get("sheets", [])
+        }
         leads = tabs.get("Leads")
         if leads and self.rows("'Leads'!AL4") == [[INLINE_APPROVAL_HEADER]]:
             account = self.token.credential.service_account_email
-            expected_range = {"sheetId": leads["properties"]["sheetId"], "startRowIndex": 4,
-                              "startColumnIndex": 37, "endColumnIndex": 38}
+            expected_range = {
+                "sheetId": leads["properties"]["sheetId"],
+                "startRowIndex": 4,
+                "startColumnIndex": 37,
+                "endColumnIndex": 38,
+            }
             if not any(
                 item.get("description") == INLINE_APPROVAL_PROTECTION
-                and item.get("range") == expected_range and not item.get("warningOnly")
-                and not item.get("unprotectedRanges") and not item.get("editors", {}).get("domainUsersCanEdit")
+                and item.get("range") == expected_range
+                and not item.get("warningOnly")
+                and not item.get("unprotectedRanges")
+                and not item.get("editors", {}).get("domainUsersCanEdit")
                 and not item.get("editors", {}).get("groups")
-                and set(item.get("editors", {}).get("users", [])) == ({account, self.approval_editor} - {None})
+                and set(item.get("editors", {}).get("users", []))
+                == ({account, self.approval_editor} - {None})
                 for item in leads.get("protectedRanges", [])
             ):
                 raise ApiError("sheets", "inline_approval_range_not_protected")
             approvals = []
             for row in self.inline_approval_cells():
-                if len(row) < 8 or row[7].get("userEnteredValue") != {"stringValue": "Approved"}:
+                if len(row) < 8 or row[7].get("userEnteredValue") != {
+                    "stringValue": "Approved"
+                }:
                     continue
                 note = row[7].get("note", "").split()
                 channel = row[0].get("userEnteredValue", {}).get("stringValue")
                 if len(note) == 3 and note[0] == channel:
-                    approvals.append([note[1], note[2], "Approve", INLINE_APPROVAL_EVIDENCE])
+                    approvals.append(
+                        [note[1], note[2], "Approve", INLINE_APPROVAL_EVIDENCE]
+                    )
             return approvals
         item = tabs.get("Approvals")
         if not item:
@@ -392,7 +648,9 @@ MANUAL_DRAFT_PROMPT = (
 
 
 class Model:
-    def __init__(self, client, provider, model, key="", local_url="http://127.0.0.1:11434"):
+    def __init__(
+        self, client, provider, model, key="", local_url="http://127.0.0.1:11434"
+    ):
         self.client, self.provider, self.model = client, provider, model
         self.key, self.local_url = key, local_url.rstrip("/")
 
@@ -400,23 +658,55 @@ class Model:
         prompt = SYSTEM_PROMPT + MANUAL_DRAFT_PROMPT if manual else SYSTEM_PROMPT
         messages = [
             {"role": "system", "content": prompt},
-            {"role": "user", "content": json.dumps({"offer": offer, "channel": channel, "evidence": evidence})},
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {"offer": offer, "channel": channel, "evidence": evidence}
+                ),
+            },
         ]
         schema = DraftOutput.model_json_schema()
         if self.provider == "groq":
             data = request(
-                self.client, "groq", "POST", "https://api.groq.com/openai/v1/chat/completions", attempts=1,
+                self.client,
+                "groq",
+                "POST",
+                "https://api.groq.com/openai/v1/chat/completions",
+                attempts=1,
                 headers={"Authorization": f"Bearer {self.key}"},
-                json={"model": self.model, "messages": messages, "stream": False, "max_completion_tokens": 1200,
-                      "reasoning_effort": "low",
-                      "response_format": {"type": "json_schema", "json_schema":
-                                          {"name": "outreach_draft", "strict": True, "schema": schema}}},
+                json={
+                    "model": self.model,
+                    "messages": messages,
+                    "stream": False,
+                    "max_completion_tokens": 1200,
+                    "reasoning_effort": "low",
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "outreach_draft",
+                            "strict": True,
+                            "schema": schema,
+                        },
+                    },
+                },
             )
             choices = data.get("choices", [])
             return choices[0].get("message", {}).get("content") or "" if choices else ""
-        data = request(self.client, "ollama", "POST", f"{self.local_url}/api/chat", attempts=1,
-                       json={"model": self.model, "messages": messages, "format": schema, "stream": False,
-                             "think": False, "options": {"num_predict": 1000}})
+        data = request(
+            self.client,
+            "ollama",
+            "POST",
+            f"{self.local_url}/api/chat",
+            attempts=1,
+            json={
+                "model": self.model,
+                "messages": messages,
+                "format": schema,
+                "stream": False,
+                "think": False,
+                "options": {"num_predict": 1000},
+            },
+        )
         return data.get("message", {}).get("content") or ""
 
 
@@ -426,9 +716,16 @@ def public_contact_urls(description: str, hosts: set[str]) -> list[str]:
         url = address.rstrip(".,;)!>")
         try:
             target = urlsplit(url)
-            if (target.scheme == "https" and target.hostname in hosts and not target.username
-                    and not target.password and target.port in (443, None) and not target.query
-                    and not target.fragment and url not in result):
+            if (
+                target.scheme == "https"
+                and target.hostname in hosts
+                and not target.username
+                and not target.password
+                and target.port in (443, None)
+                and not target.query
+                and not target.fragment
+                and url not in result
+            ):
                 result.append(url)
         except ValueError:
             continue
@@ -439,7 +736,9 @@ class PublicConnection(http.client.HTTPSConnection):
     def connect(self):
         addresses = socket.getaddrinfo(self.host, 443, type=socket.SOCK_STREAM)
         resolved = [ipaddress.ip_address(row[4][0]) for row in addresses]
-        if not resolved or any(not address.is_global or address.is_multicast for address in resolved):
+        if not resolved or any(
+            not address.is_global or address.is_multicast for address in resolved
+        ):
             raise OSError("non-public destination")
         raw = socket.create_connection((str(resolved[0]), 443), self.timeout)
         try:
@@ -451,14 +750,25 @@ class PublicConnection(http.client.HTTPSConnection):
 
 def read_contact_page(url):
     target = urlsplit(url)
-    if (target.scheme != "https" or not target.hostname or target.username or target.password
-            or target.port not in (443, None) or target.query or target.fragment):
+    if (
+        target.scheme != "https"
+        or not target.hostname
+        or target.username
+        or target.password
+        or target.port not in (443, None)
+        or target.query
+        or target.fragment
+    ):
         raise ApiError("contact_site", "unsupported_url")
     connection = PublicConnection(target.hostname, timeout=5)
     try:
-        connection.request("GET", target.path or "/", headers={"User-Agent": "ChannelScout/0.1"})
+        connection.request(
+            "GET", target.path or "/", headers={"User-Agent": "ChannelScout/0.1"}
+        )
         response = connection.getresponse()
-        if response.status != 200 or not response.getheader("Content-Type", "").startswith("text/html"):
+        if response.status != 200 or not response.getheader(
+            "Content-Type", ""
+        ).startswith("text/html"):
             raise ApiError("contact_site", "unavailable_page", response.status >= 500)
         page = response.read(250_001)
         if len(page) > 250_000:
@@ -488,7 +798,12 @@ class Gmail:
         raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
         sender_id = quote(self.sender, safe="")
         response = request(
-            self.client, "gmail", "POST", f"https://gmail.googleapis.com/gmail/v1/users/{sender_id}/messages/send",
-            attempts=1, headers=headers, json={"raw": raw},
+            self.client,
+            "gmail",
+            "POST",
+            f"https://gmail.googleapis.com/gmail/v1/users/{sender_id}/messages/send",
+            attempts=1,
+            headers=headers,
+            json={"raw": raw},
         )
         return response.get("id")
