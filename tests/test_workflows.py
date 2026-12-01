@@ -304,3 +304,11 @@ def test_manually_entered_email_personalizes_or_falls_back(metadata, output, exp
         assert name == "Talk Show" and manual and "Real Estate Lending" in str(evidence).title()
         assert "private@example.com" not in str(primary.calls)
         assert "booking@example.com" not in str(primary.calls)
+
+
+
+@pytest.mark.parametrize("utc_hour,minute,expected", [(16,59,False),(17,0,True),(17,59,True),(18,0,False)])
+def test_outreach_window_uses_pakistan_time(utc_hour,minute,expected):
+    from channel_scout.outreach import outreach_window_open
+
+    assert outreach_window_open(datetime(2026, 12, 1, utc_hour, minute, tzinfo=timezone.utc)) is expected

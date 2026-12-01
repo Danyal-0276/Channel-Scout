@@ -1,7 +1,8 @@
 param(
     [switch]$IncludeDiscoveryAndSync,
     [switch]$IncludeDrafting,
-    [switch]$IncludeSending
+    [switch]$IncludeSending,
+    [switch]$UpdateSchedule
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,29 +15,53 @@ if (-not ($IncludeDiscoveryAndSync -or $IncludeDrafting -or $IncludeSending)) {
 
 $selected = @()
 if ($IncludeDiscoveryAndSync) {
-    $selected += @{ Name = 'ChannelScout Discovery'; Command = 'discover'; Offset = 1 }
-    $selected += @{ Name = 'ChannelScout Sheet Sync'; Command = 'sync-sheets'; Offset = 3 }
+    $selected += @{ Name = 'ChannelScout Discovery'; Command = 'discover'; Offset = 0 }
+    $selected += @{ Name = 'ChannelScout Sheet Sync'; Command = 'sync-sheets'; Offset = 16 }
 }
 if ($IncludeDrafting) {
-    $selected += @{ Name = 'ChannelScout Drafting'; Command = 'draft'; Offset = 5 }
+    $selected += @{ Name = 'ChannelScout Drafting'; Command = 'draft'; Offset = 10 }
 }
 
 if ($IncludeSending) {
-    $selected += @{ Name = 'ChannelScout Approved Outreach'; Command = 'send-approved'; Offset = 7 }
+    $selected += @{ Name = 'ChannelScout Approved Outreach'; Command = 'send-approved' }
+}
+
+function New-ChannelScoutTrigger($job) {
+    $now = Get-Date
+    if ($job.Command -eq 'send-approved') {
+        $karachi = [TimeZoneInfo]::FindSystemTimeZoneById('Pakistan Standard Time')
+        $night = [DateTime]::SpecifyKind([TimeZoneInfo]::ConvertTime($now, $karachi).Date.AddHours(22), 'Unspecified')
+        $windowsNight = [TimeZoneInfo]::ConvertTime($night, $karachi, [TimeZoneInfo]::Local)
+        foreach ($minute in (0..11)) {
+            New-ScheduledTaskTrigger -Daily -At ($windowsNight.AddMinutes($minute * 5))
+        }
+        return
+    }
+
+    $first = $now.Date.AddMinutes([Math]::Floor($now.TimeOfDay.TotalMinutes / 20) * 20 + $job.Offset)
+    if ($first -le $now) { $first = $first.AddMinutes(20) }
+    New-ScheduledTaskTrigger -Once -At $first -RepetitionInterval (New-TimeSpan -Minutes 20)
 }
 
 foreach ($job in $selected) {
-    if (Get-ScheduledTask -TaskName $job.Name -ErrorAction SilentlyContinue) {
-        throw "Task already exists: $($job.Name). Remove it or edit it in Task Scheduler before re-registering."
+    $existing = Get-ScheduledTask -TaskName $job.Name -ErrorAction SilentlyContinue
+    if ($existing -and -not $UpdateSchedule) {
+        throw "Task already exists: $($job.Name). Use -UpdateSchedule to change its schedule."
     }
 }
 foreach ($job in $selected) {
+    $triggers = @(New-ChannelScoutTrigger $job)
+    $existing = Get-ScheduledTask -TaskName $job.Name -ErrorAction SilentlyContinue
+    if ($existing) {
+        Set-ScheduledTask -TaskName $job.Name -TaskPath $existing.TaskPath -Trigger $triggers | Out-Null
+        Write-Output "Updated $($job.Name)."
+        continue
+    }
     $runner = Join-Path $PSScriptRoot 'run-job.ps1'
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Job {1}' -f $runner, $job.Command
     $action = New-ScheduledTaskAction -Execute $powershell -WorkingDirectory $root -Argument $arguments
-    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($job.Offset) -RepetitionInterval (New-TimeSpan -Minutes 15)
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 12)
-    Register-ScheduledTask -TaskName $job.Name -Action $action -Trigger $trigger -Settings $settings -Description 'ChannelScout recurring job. Runs when the current Windows user is signed in.' | Out-Null
+    Register-ScheduledTask -TaskName $job.Name -Action $action -Trigger $triggers -Settings $settings -Description 'ChannelScout recurring job. Runs when the current Windows user is signed in.' | Out-Null
     Write-Output "Registered $($job.Name)."
 }

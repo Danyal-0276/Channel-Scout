@@ -17,6 +17,7 @@ if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 1
 "$(Get-Date -Format o) start $Job" | Out-File -LiteralPath $log -Append -Encoding utf8
 $jobArguments = @($Job)
 if ($Job -eq 'send-approved') { $jobArguments += '--scheduled' }
+if ($Job -eq 'discover') { $jobArguments += '--rolling' }
 & $python -m channel_scout.cli --project-dir $root @jobArguments 2>&1 | Out-File -LiteralPath $log -Append -Encoding utf8
 $result = $LASTEXITCODE
 "$(Get-Date -Format o) exit $result" | Out-File -LiteralPath $log -Append -Encoding utf8

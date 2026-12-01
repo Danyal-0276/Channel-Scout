@@ -1,6 +1,8 @@
 import csv
 import secrets
+from datetime import datetime
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from .domain import normalize_email
 from .integrations import ApiError, LEAD_HEADERS, LEAD_LAST
@@ -80,7 +82,13 @@ def reviewed_snapshot(sheets, draft, decision):
     )
 
 
-def run_sender(db, sheets, gmail, live, cap, days, report):
+def outreach_window_open(now=None):
+    zone = ZoneInfo("Asia/Karachi")
+    pakistan_time = datetime.now(zone) if now is None else now.astimezone(zone)
+    return pakistan_time.hour == 22
+
+
+def run_sender(db, sheets, gmail, live, cap, days, report, *, window_open=None):
     report["mode"] = "live" if live else "dry_run"
     report["stale_claims"] = db.expire_claims()
     candidates = decisions(sheets.verified_approvals())
@@ -89,6 +97,9 @@ def run_sender(db, sheets, gmail, live, cap, days, report):
     actions = 0
     for draft_id, decision in candidates.items():
         if actions >= cap:
+            break
+        if live and window_open is not None and not window_open():
+            report["send_window_closed"] = True
             break
         draft = db.eligible(draft_id, days)
         if not draft or not reviewed_snapshot(sheets, draft, decision):
@@ -105,6 +116,9 @@ def run_sender(db, sheets, gmail, live, cap, days, report):
         if current.get(draft_id) != decision or not reviewed_snapshot(sheets, draft, decision):
             report["blocked"] = report.get("blocked", 0) + 1
             continue
+        if window_open is not None and not window_open():
+            report["send_window_closed"] = True
+            break
         claim = db.claim(draft_id, days, cap)
         if not claim:
             report["blocked"] = report.get("blocked", 0) + 1

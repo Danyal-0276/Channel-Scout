@@ -36,15 +36,27 @@ To enter reviewed format labels, run `label-format <channel-id> --content 'Podca
 
 ## Scheduling
 
-After the manual smoke run succeeds, register the desired jobs from PowerShell 7. Each registered job runs every 15 minutes when the Windows account is signed in and the PC is available. Unchanged keywords refresh daily. Read failed job information in Task Scheduler, `logs/`, or `channel-scout job-status`. The Sheet's `Run Log` carries the projected run counts.
+Discovery starts at :00, :20, and :40. Drafting follows 10 minutes later and Sheet sync follows 16 minutes later. Windows runs these tasks while the PC is available and the user is signed in. Read failures in Task Scheduler, `logs/`, or `channel-scout job-status`.
 
 ```powershell
 .\scripts\register-jobs.ps1 -IncludeDiscoveryAndSync -IncludeDrafting
 ```
 
-The sender is an opt-in task. Use `scripts/register-jobs.ps1 -IncludeSending` to register it every 15 minutes. It skips work while dry-run or sender pause is active. Run and verify the sender dry run before enabling live delivery.
+The scheduled discovery command uses `discover --rolling`. It rotates through due keyword rows and requests one YouTube search page per run. Video searches prefer recent uploads. At 20-minute intervals this fits up to 72 search pages per day before retries. Results depend on filters, quota and duplicates. A manual `discover` keeps its multi-page behavior.
+
+Use `scripts/register-jobs.ps1 -IncludeSending` for the sender. It checks every five minutes from 10:00 to 10:55 p.m. Pakistan time. The application also enforces that window for live sending. Drafts require valid approval and there is a daily cap of up to 25. Eligible approved drafts above the cap wait for another night while approval remains valid. Add `-UpdateSchedule` when applying the schedule to existing tasks.
 
 `setup-sheets` adds Settings as the first tab. Edit the yellow value cells to change the sender sign-off, offer, call to action or job toggles. Individual search criteria remain on Keywords. Setting a job to No pauses that job at its next start. Existing drafts retain their review versions until a new draft is produced. Use `draft --refresh` to reconsider pending drafts when you change the outreach profile.
+
+### Cloud deployment for the nightly schedule
+
+Keep the existing Supabase database and Google Sheet. Deploy two jobs. The preparation job runs `python -m channel_scout.cli discover --rolling`, `python -m channel_scout.cli draft`, and `python -m channel_scout.cli sync-sheets` in order. Attempt drafting and sync after a recoverable discovery error, and return a failure status if any command fails. The sender runs `python -m channel_scout.cli send-approved --scheduled`.
+
+- **Render.** Create two Cron Job services linked to the repo. Install with `pip install .`. Use `*/20 * * * *` for preparation and `*/5 17 * * *` for sending. Render cron uses UTC. The minimum is $1 per cron service per month. [Render Cron Jobs](https://render.com/docs/cronjobs)
+- **Cloud Run.** Build one Python container and deploy it as two Cloud Run Jobs. Use Cloud Scheduler in `Asia/Karachi` with `*/20 * * * *` and `*/5 22 * * *`. Cloud Run Jobs bill for at least one minute per execution. Measure real runtimes against the free allowance. [Cloud Run pricing](https://cloud.google.com/run/pricing) · [Cloud Scheduler pricing](https://cloud.google.com/scheduler/pricing)
+- **Railway.** Deploy two cron services from the same source with the UTC schedules listed for Render. Built-in cron starts on Hobby. [Railway plans](https://docs.railway.com/pricing/free-plan)
+
+Store the provider credentials and the Supabase session-pooler login as host secrets. Use `POSTGRES_SSLMODE=verify-full` and put the Supabase CA certificate at the path in `POSTGRES_SSLROOTCERT`. Test the cloud connection with `doctor` and the approval pipeline with `send-approved` in dry-run mode. Turn off the matching Windows tasks before enabling cloud schedules and live sending. Check the cloud job logs and the Sheet's Run Log.
 
 ### Install the approval dropdown
 

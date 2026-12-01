@@ -81,9 +81,10 @@ class YouTube:
         hits = 0
         token = ""
         query = search_topic(keywords["query"], keywords.get("criteria", {}))
+        ordering = {"order": "date"} if keywords.get("recent_first") else {}
         for _ in range(pages):
             response = self.get("search", part="snippet", type=keywords["mode"], q=query,
-                                maxResults=50, **({"pageToken": token} if token else {}))
+                                maxResults=50, **ordering, **({"pageToken": token} if token else {}))
             for item in response.get("items", []):
                 hits += 1
                 ids = item.get("id", {})

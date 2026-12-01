@@ -319,3 +319,26 @@ def test_public_email_priority_and_qualified_only_without_contact(postgres):
     sync_sheets(db, sheet, 10, {})
     visible = dict(zip(LEAD_HEADERS, sheet.tabs["Leads"][1]))
     assert visible["Contact Email"] == "" and visible["Priority"] == "Standard"
+
+
+
+@pytest.mark.postgres
+def test_rolling_discovery_checks_one_due_keyword_per_run(postgres):
+    db, _ = postgres
+    sheet = SheetFixture()
+    sheet.tabs["Keywords"] = [
+        ["Niche", "Keyword", "Enabled", "Search Mode"],
+        ["Finance", "Podcast", True, "Video"],
+        ["Property", "Interviews", True, "Channel"],
+    ]
+    calls = []
+
+    class RollingYouTube(YouTubeFixture):
+        def search(self, keyword, pages):
+            calls.append((keyword["query"], pages, keyword["recent_first"]))
+            return {"UC" + "C" * 22: None}, 1
+
+    for _ in range(2):
+        run_discovery(db, sheet, RollingYouTube(), False, 10, {}, rolling=True)
+    assert set(calls) == {("Podcast", 1, True), ("Interviews", 1, False)}
+    assert len(calls) == 2

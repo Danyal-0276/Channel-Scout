@@ -64,7 +64,7 @@ def setup_settings(sheets):
         ("Default excluded countries", "BD, IN, PK", "Enter a custom list or None in Keywords. The filter uses reported YouTube country."),
         ("Review and sending", "", ""),
         ("Review queue", f'=HYPERLINK("#gid={tabs["Approvals"]}","Open Approvals")', "Use ChannelScout > Prepare approval rows after owner setup, or copy the Draft ID and Review Token from Leads. Enter eligibility evidence before approving."),
-        ("Sending schedule", "Every 15 minutes when enabled", "Live delivery requires Abdullah's Gmail authorization, an enabled sender, and a valid approval for the current draft."),
+        ("Sending schedule", "10:00–11:00 p.m. Pakistan time", "Live delivery requires Abdullah's Gmail authorization, an enabled sender, and a valid approval for the current draft."),
         ("Lead priority", "High / Standard / Review / Excluded", "Green means a draft is ready. Blue is qualified. Amber needs eligibility review. Light red marks an excluded lead."),
     ]
     full = {"sheetId": sheet_id, "startRowIndex": 0, "endRowIndex": len(rows),

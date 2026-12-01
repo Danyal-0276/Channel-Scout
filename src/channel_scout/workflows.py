@@ -97,10 +97,12 @@ def discovery_graph(db, youtube, activity_enabled, now):
     return graph.compile()
 
 
-def run_discovery(db, sheets, youtube, activity_enabled, limit, report):
+def run_discovery(db, sheets, youtube, activity_enabled, limit, report, *, rolling=False):
     now = datetime.now(timezone.utc)
     keywords, invalid = parse_keywords(sheets.rows(f"'Keywords'!A1:{KEYWORD_LAST}"))
     due = db.keywords(keywords)
+    if rolling:
+        limit = 1
     modes = Counter((row["niche"].casefold(), row["query"].casefold(), fingerprint(row["criteria"])) for row in keywords)
     graph = discovery_graph(db, youtube, activity_enabled, now)
     totals = {}
@@ -112,6 +114,9 @@ def run_discovery(db, sheets, youtube, activity_enabled, limit, report):
     for keyword in due[:limit]:
         pair = (keyword["niche"].casefold(), keyword["query"].casefold(), fingerprint(keyword["criteria"]))
         pages = 3 if modes[pair] == 1 else 2 if keyword["mode"] == "channel" else 1
+        if rolling:
+            pages = 1
+            keyword = {**keyword, "recent_first": keyword["mode"] == "video"}
         try:
             result = graph.invoke({"keyword": keyword, "pages": pages})
         except ApiError as error:
@@ -125,7 +130,8 @@ def run_discovery(db, sheets, youtube, activity_enabled, limit, report):
             db.schedule_keyword(keyword["id"], now + timedelta(seconds=delay), False)
             details.append({"keyword_id": keyword["id"], "error": error.code})
             continue
-        db.schedule_keyword(keyword["id"], now + timedelta(days=1), True)
+        refresh_interval = timedelta(minutes=19) if rolling else timedelta(days=1)
+        db.schedule_keyword(keyword["id"], now + refresh_interval, True)
         raw += result["raw_hits"]
         new.update(result["new_ids"])
         results = Counter(row["selection"] for row in result["records"])
@@ -144,7 +150,8 @@ def run_discovery(db, sheets, youtube, activity_enabled, limit, report):
                   needs_review=result["Needs Review"], excluded=result["Excluded"], new_leads=len(new),
                   verified_contacts=len(public_contacts),
                   already_known=max(0, result["Qualified"] - len(new)), errors=errors + invalid,
-                  deferred=deferred + max(0, len(due) - limit), keywords=details)
+                  deferred=deferred + (0 if rolling else max(0, len(due) - limit)),
+                  keywords_waiting=max(0, len(due) - limit) if rolling else 0, keywords=details)
 
 
 class DraftState(TypedDict, total=False):

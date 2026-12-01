@@ -15,7 +15,7 @@ from .db import Database
 from .domain import CHANNEL_ID, fingerprint, normalize_email, validate_draft
 from .integrations import ApiError, Gmail, GoogleToken, Model, Sheets, YouTube
 from .operator_settings import draft_profile, read_settings, setup_settings
-from .outreach import export_review_csv, run_sender
+from .outreach import export_review_csv, outreach_window_open, run_sender
 from .sheets_sync import import_manual_emails, sync_sheets
 from .workflows import evidence_packet, run_discovery, run_drafting
 
@@ -24,9 +24,11 @@ def parser():
     parser = argparse.ArgumentParser(prog="channel-scout")
     parser.add_argument("--project-dir", type=Path, default=Path.cwd())
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("migrate", "doctor", "setup-sheets", "discover", "sync-sheets",
+    for name in ("migrate", "doctor", "setup-sheets", "sync-sheets",
                  "sender-pause", "sender-enable", "send-status", "job-status"):
         commands.add_parser(name)
+    discover = commands.add_parser("discover")
+    discover.add_argument("--rolling", action="store_true", help="Search one due keyword and one page per scheduled check")
     draft = commands.add_parser("draft")
     draft.add_argument("--refresh", action="store_true", help="Recheck current pending drafts in addition to due leads")
     export = commands.add_parser("export-outreach")
@@ -131,7 +133,8 @@ def scheduled(args, db, settings, client):
 
         youtube = YouTube(client, settings.require("YOUTUBE_API_KEY"), reserve)
         with db.job(command) as report:
-            run_discovery(db, sheets, youtube, settings.flag("ENABLE_ACTIVITY_CLASSIFICATION"), limit, report)
+            run_discovery(db, sheets, youtube, settings.flag("ENABLE_ACTIVITY_CLASSIFICATION"),
+                          limit, report, rolling=args.rolling)
     elif command == "draft":
         sheets = sheets_client(settings, client)
         controls = read_settings(sheets)
@@ -166,7 +169,7 @@ def scheduled(args, db, settings, client):
         cap = settings.integer("OUTREACH_DAILY_CAP", 5, 1, 25)
         days = settings.integer("OUTREACH_APPROVAL_DAYS", 7, 1, 30)
         with db.job(command) as report:
-            run_sender(db, sheets, gmail, live, cap, days, report)
+            run_sender(db, sheets, gmail, live, cap, days, report, window_open=outreach_window_open)
     counts = {key: value for key, value in report.items() if key != "keywords"}
     print(json.dumps(counts, ensure_ascii=False))
     return 1 if report.get("errors") or report.get("uncertain") else 0
@@ -180,6 +183,9 @@ def main(argv=None):
     settings = Settings(args.project_dir.resolve())
     command = args.command
     try:
+        if command == "send-approved" and (args.live or args.scheduled) and not outreach_window_open():
+            print("Approved outreach waits for 10:00–11:00 p.m. Pakistan time.")
+            return 0
         maintenance = command in {"migrate", "sender-enable", "sender-pause", "resolve-send"}
         with Database(settings.postgres(maintenance=maintenance)) as db, httpx.Client(
             timeout=httpx.Timeout(12, connect=5), trust_env=False, follow_redirects=False,
