@@ -251,7 +251,8 @@ class Database:
     def pending_channels(self, limit, *, export=False):
         return self.execute(
             """SELECT c.*, d.id AS draft_id,d.subject,d.body,d.review_token,d.recipient,
-                      s.status AS send_status,s.finished_at AS sent_at,
+                      s.status AS send_status,
+                      CASE WHEN s.reason IS DISTINCT FROM 'reconciled_by_operator' THEN s.finished_at END AS sent_at,
                       COALESCE((SELECT jsonb_agg(jsonb_build_object('niche', k.niche, 'query', k.query,
                       'mode', k.mode,'criteria', k.criteria,'location_match',m.location_match)
                       ORDER BY k.niche,k.query,k.mode) FROM channel_matches m
