@@ -118,7 +118,7 @@ Once the database and credentials are configured, run this discovery-to-draft ch
 & $scoutPython -m channel_scout.cli sync-sheets
 ```
 
-`setup-sheets` prepares the base headers, Settings, and priority colors. For an existing review workbook, the inline workflow uses the **Outreach email** and **Lead action** columns on `Leads`. The inline layout uses a protected **Approval** dropdown. Base workbooks can use the protected legacy Approvals tab. [Approval dropdown setup](docs/operations.md#install-the-approval-dropdown)
+`setup-sheets` prepares the base headers, Settings, and priority colors. For an existing review workbook, the inline workflow uses the **Outreach email** and **Lead action** columns on `Leads`. The inline layout uses a protected **Approval** dropdown. Base workbooks can use the protected legacy Approvals tab. [Approval dropdown setup](docs/operations.md#install-the-approval-dropdown-for-legacy-workbooks)
 
 <a name="scout-deployment"></a>
 <h2 align="center">Scheduling and deployment</h2>

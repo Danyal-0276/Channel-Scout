@@ -217,7 +217,8 @@ class Database:
                AND metadata_at>now()-interval '29 days'
                AND (draft_due<=now() OR (%s AND draft_status='Pending Approval'))
                AND contact_status<>'Invalid manual email'
-               ORDER BY (contact_status='Manual contact') DESC,
+               ORDER BY (contact_status='Manual contact' AND draft_status<>'Pending Approval') DESC,
+                        (contact_status='Manual contact') DESC,
                         (contact_status='Verified public contact') DESC,
                         (draft_status='Pending Approval' AND %s) DESC,draft_due,id LIMIT %s""",
             (refresh, refresh, limit),
