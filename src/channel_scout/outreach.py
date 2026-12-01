@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from .domain import normalize_email
 from .integrations import ApiError, LEAD_HEADERS, LEAD_LAST
-from .sheets_sync import lead_row, manual_email_rows, manual_email_value
+from .sheets_sync import INLINE_EMAIL_FORMULA, INLINE_EMAIL_HEADER, lead_row, manual_email_rows, manual_email_value
 
 
 REVIEW_COLUMNS = (
@@ -71,8 +71,13 @@ def reviewed_snapshot(sheets, draft, decision):
         return False
     email_rows, email_index = manual_email_rows(sheets)
     number = email_index.get(draft["channel_id"])
-    manual = manual_email_value(email_rows[number - 4]) if number else ""
+    if email_rows and email_rows[0] == INLINE_EMAIL_HEADER and number is None:
+        return False
+    entry = email_rows[number - 4] if number else []
+    manual = manual_email_value(entry)
     expected = draft["recipient"] if draft.get("contact_status") == "Manual contact" else ""
+    if email_rows and email_rows[0] == INLINE_EMAIL_HEADER and not expected and entry[2] != INLINE_EMAIL_FORMULA:
+        return False
     return (
         manual == expected and valid_recipient and row.get("Selection Status") == "Qualified"
         and row.get("Contact Email") == draft["recipient"]

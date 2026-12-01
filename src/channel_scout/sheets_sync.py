@@ -5,12 +5,14 @@ from .integrations import ApiError, LEAD_HEADERS, LEAD_LAST, RUN_HEADERS
 
 
 MANUAL_EMAIL_HEADER = ["Channel ID", "Channel", "Manual outreach email"]
+INLINE_EMAIL_HEADER = ["Channel ID", "", "Outreach email"]
+INLINE_EMAIL_SOURCE = "Email source"
+_VIEW_ROW = "INDEX($BH:$BH,ROW())"
+INLINE_EMAIL_FORMULA = (f'=IFERROR(IF(INDEX($BM$5:$CR,{_VIEW_ROW},23)="Verified public contact",'
+                        f'INDEX($BM$5:$CR,{_VIEW_ROW},10),""),"")')
 
 
-def manual_email_rows(sheets):
-    headers = sheets.rows("'Leads'!A4:BK4")
-    if not headers or not headers[0][60:]:
-        return None, {}
+def legacy_email_rows(sheets):
     rows = sheets.rows("'Leads'!BI4:BK", params={"valueRenderOption": "FORMULA"})
     if not rows:
         return None, {}
@@ -19,9 +21,62 @@ def manual_email_rows(sheets):
     return rows, row_index(rows[1:], first=5)
 
 
+def manual_email_rows(sheets):
+    headers = sheets.rows("'Leads'!A4:BK4")
+    if not headers or not headers[0]:
+        return None, {}
+    if headers[0][26:27] == [INLINE_EMAIL_SOURCE]:
+        rows = sheets.rows("'Leads'!AE5:AK", params={"valueRenderOption": "FORMULA"})
+        entries = [[row[0], "", row[6] if len(row) > 6 else ""] if row else [] for row in rows]
+        return [INLINE_EMAIL_HEADER, *entries], row_index(entries, first=5)
+    if not headers[0][60:]:
+        return None, {}
+    return legacy_email_rows(sheets)
+
+
+def inline_lead_row(channel_id, email=INLINE_EMAIL_FORMULA):
+    def formula(value):
+        return {"userEnteredValue": {"formulaValue": value}}
+
+    cells = [formula('=LET(email,INDEX($AK:$AK,ROW()),IF(email="","",'
+                     'IF(ISFORMULA(INDIRECT("AK"&ROW())),"Found by ChannelScout","Manual")))')]
+    for column in range(1, 33):
+        if column == 4:
+            value = {"userEnteredValue": {"stringValue": channel_id}}
+        elif column == 10:
+            value = (formula(email) if email == INLINE_EMAIL_FORMULA else
+                     {"userEnteredValue": {"stringValue": email}})
+        else:
+            result = f"INDEX($BM$5:$CR,{_VIEW_ROW},{column})"
+            value = formula(f'=IFERROR(IF(ISBLANK({result}),"",{result}),"")')
+        cells.append(value)
+    cells.append(formula('=IFNA(MATCH(INDEX($AE:$AE,ROW()),$BP$5:$BP,0),"")'))
+    return {"values": cells}
+
+
+def append_inline_leads(sheets, ids, email_index):
+    missing = [channel for channel in ids if channel not in email_index]
+    if not missing:
+        return
+    first = max(email_index.values(), default=4) + 1
+    last = first + len(missing) - 1
+    sheets.ensure_rows("Leads", last)
+    if sheets.rows(f"'Leads'!AE{first}:AK{last}"):
+        raise ApiError("sheets", "inline_lead_rows_moved")
+    sheet_id = next(t["properties"]["sheetId"] for t in sheets.metadata()["sheets"]
+                    if t["properties"]["title"] == "Leads")
+    sheets.batch_update([{"updateCells": {
+        "start": {"sheetId": sheet_id, "rowIndex": first - 1, "columnIndex": 26},
+        "rows": [inline_lead_row(channel) for channel in missing],
+        "fields": "userEnteredValue",
+    }}])
+    if sheets.rows(f"'Leads'!AE{first}:AE{last}") != [[channel] for channel in missing]:
+        raise ApiError("sheets", "projection_verification_failed")
+
+
 def manual_email_value(row):
     value = str(row[2]).strip() if len(row) > 2 else ""
-    if not value:
+    if not value or value == INLINE_EMAIL_FORMULA:
         return ""
     try:
         return normalize_email(value)
@@ -82,6 +137,7 @@ def append_leads(sheets, leads, index):
     sheets.put(address, [lead_row(lead) for lead in leads])
     if sheets.rows(f"'Leads'!A{first}:A{last}") != [[lead["id"]] for lead in leads]:
         raise ApiError("sheets", "projection_verification_failed")
+    index.update((lead["id"], number) for number, lead in enumerate(leads, first))
 
 def lead_row(lead):
     data = lead["metadata"]
@@ -149,6 +205,9 @@ def sync_sheets(db, sheets, limit, report):
         if any(check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in existing):
             raise ApiError("sheets", "projection_verification_failed")
     if email_rows is not None:
+        if email_rows[0] == INLINE_EMAIL_HEADER:
+            append_inline_leads(sheets, lead_index, email_index)
+            _, email_index = legacy_email_rows(sheets)
         missing = [[channel] for channel in lead_index if channel not in email_index]
         if missing:
             first = max(email_index.values(), default=4) + 1

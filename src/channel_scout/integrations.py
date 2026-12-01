@@ -215,6 +215,10 @@ class Sheets:
         return request(self.client, "sheets", "POST", f"{self.url}/values:batchUpdate",
                        attempts=1, headers=self.token.headers(), json={"valueInputOption": "RAW", "data": rows})
 
+    def batch_update(self, requests):
+        return request(self.client, "sheets", "POST", self.url + ":batchUpdate", attempts=1,
+                       headers=self.token.headers(), json={"requests": requests})
+
     def metadata(self):
         return request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
                        params={"fields": "sheets(properties(sheetId,title),protectedRanges(range,warningOnly,requestingUserCanEdit,unprotectedRanges))"})

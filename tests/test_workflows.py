@@ -312,3 +312,39 @@ def test_outreach_window_uses_pakistan_time(utc_hour,minute,expected):
     from channel_scout.outreach import outreach_window_open
 
     assert outreach_window_open(datetime(2026, 12, 1, utc_hour, minute, tzinfo=timezone.utc)) is expected
+
+
+def test_inline_email_reads_only_literal_input_as_manual():
+    from channel_scout.sheets_sync import INLINE_EMAIL_FORMULA, INLINE_EMAIL_HEADER, inline_lead_row, manual_email_rows, manual_email_value
+
+    headers = [""] * 27
+    headers[26] = "Email source"
+
+    def rows(address, **kwargs):
+        if address.endswith("BK4"):
+            return [headers]
+        assert kwargs == {"params": {"valueRenderOption": "FORMULA"}}
+        return [
+            [CHANNEL, "", "", "", "", "", INLINE_EMAIL_FORMULA],
+            ["UC" + "B" * 22, "", "", "", "", "", " Manual@Example.com "],
+            ["UC" + "C" * 22, "", "", "", "", "", '="other@example.com"'],
+        ]
+
+    entries, index = manual_email_rows(SimpleNamespace(rows=rows))
+    assert entries[0] == INLINE_EMAIL_HEADER and len(index) == 3
+    assert [manual_email_value(row) for row in entries[1:]] == ["", "manual@example.com", None]
+    saved = inline_lead_row(CHANNEL, "manual@example.com")["values"]
+    assert saved[4] == {"userEnteredValue": {"stringValue": CHANNEL}}
+    assert saved[10] == {"userEnteredValue": {"stringValue": "manual@example.com"}}
+    assert "ROW()),11)" in saved[11]["userEnteredValue"]["formulaValue"]
+
+
+def test_append_leads_updates_index_before_inline_projection(monkeypatch):
+    from channel_scout import sheets_sync
+
+    sheet = SimpleNamespace(ensure_rows=lambda *_: None, put=lambda *_: None,
+                            rows=lambda address: [[CHANNEL]] if address == "'Leads'!A3:A3" else [])
+    monkeypatch.setattr(sheets_sync, "lead_row", lambda lead: [lead["id"]])
+    index = {"existing": 2}
+    sheets_sync.append_leads(sheet, [{"id": CHANNEL}], index)
+    assert index == {"existing": 2, CHANNEL: 3}
