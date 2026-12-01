@@ -8,7 +8,7 @@ from uuid import uuid4
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
-from .domain import BUSINESS_EMAIL, URL, business_emails, classify, classify_activity, fingerprint, location_result, parse_keywords, text, validate_draft
+from .domain import BUSINESS_EMAIL, URL, business_emails, classify, classify_activity, fingerprint, location_result, parse_keywords, place_text, text, validate_draft
 from .integrations import ApiError, KEYWORD_LAST, SYSTEM_PROMPT, public_contact_urls, read_contact_page
 
 
@@ -55,10 +55,10 @@ def discovery_graph(db, youtube, activity_enabled, now):
                 reason = location_reason
             playlist = item.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
             activity = "Unknown"
-            publishes = []
+            publishes, upload_titles = [], []
             if selection == "Qualified" and playlist:
                 try:
-                    publishes, complete = youtube.uploads(playlist)
+                    publishes, complete, upload_titles = youtube.uploads(playlist)
                     if activity_enabled:
                         activity = classify_activity(publishes, complete, now)
                 except ApiError as error:
@@ -74,7 +74,8 @@ def discovery_graph(db, youtube, activity_enabled, now):
                 "title": text(snippet.get("title"), 150),
                 "description": description,
                 "country": country, "subscribers": subscribers, "activity": activity if activity_enabled else "",
-                "publications": publishes[:4], "content_format": "Unknown", "upload_format": "Unknown",
+                "publications": publishes[:4], "recent_upload_titles": upload_titles,
+                "content_format": "Unknown", "upload_format": "Unknown",
             }
             records.append(dict(id=channel_id, metadata=details, selection=selection, reason=reason,
                                 match=state["matches"][channel_id], location_match=location))
@@ -167,28 +168,42 @@ def evidence_packet(description):
     return result
 
 
+
+def grounded_opening(output, evidence):
+    opening = re.sub(r"^(?:hi|hello|hey|dear)\b[^\n]*\n+", "", output.body.lstrip(), flags=re.IGNORECASE)
+    observed = " ".join(re.findall(r"\w+", place_text(opening[:320])))
+    boilerplate = {"welcome", "please", "subscribe", "channel", "youtube", "video", "videos",
+                   "latest", "thanks", "watching", "content", "here", "this", "your", "with", "from",
+                   "link", "address", "removed"}
+    for source in output.evidence_ids:
+        words = re.findall(r"\w+", place_text(evidence[source].removeprefix("Public upload title: ")))
+        for phrase in zip(words, words[1:], words[2:]):
+            if (len({word for word in phrase if len(word) >= 4 and word not in boilerplate}) >= 2
+                    and f" {' '.join(phrase)} " in f" {observed} "):
+                return True
+    return False
+
+
 def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_page, *, sender_name=""):
     def contact(state):
         lead = state["lead"]
         if lead.get("contact_status") == "Manual contact":
-            channel = text(BUSINESS_EMAIL.sub("", URL.sub("", lead["metadata"].get("title", ""))), 100)
-            key = fingerprint(lead["id"], lead["contact_email"], "manual-email-template-v1", channel, sender_name)
+            email = lead["contact_email"]
             previous = db.latest_draft(lead["id"])
-            state = {"email": lead["contact_email"], "contact_status": "Manual contact",
-                     "draft_key": f"{key}:{uuid4()}", "status": "Pending Approval", "delay_hours": 24}
-            if (previous and lead["draft_status"] == "Pending Approval"
-                    and previous["fingerprint"].startswith(key + ":")):
-                return state
-            greet = f"Hi {channel} team," if channel else "Hi there,"
-            body = (f"{greet}\n\nI offer video editing for YouTube creators. "
-                    "If you're looking for editing support for an upcoming video, "
-                    "would you be open to seeing a sample of my work?")
-            if sender_name:
-                body += f"\n\n{sender_name}"
-            evidence = {"source-1": channel or "YouTube channel"}
-            output = validate_draft(json.dumps({"status": "draft", "subject": "Video editing for your YouTube channel",
-                                                "body": body, "evidence_ids": ["source-1"]}), evidence)
-            return {**state, "output": output.model_dump(), "provider": "template", "model": "manual-email-v1"}
+            unchanged = (previous and lead["draft_status"] == "Pending Approval"
+                         and previous["recipient"] == email)
+            metadata = lead["metadata"]
+            excerpts = [
+                "Public upload title: " + title
+                for entry in metadata.get("recent_upload_titles", [])[:2]
+                if len((title := text(BUSINESS_EMAIL.sub("", URL.sub("", entry)), 150)).split()) >= 3
+            ]
+            excerpts.extend(evidence_packet(metadata.get("description", "")).values())
+            evidence = {f"source-{i}": excerpt for i, excerpt in enumerate(excerpts[:4], 1)}
+            return {"email": email, "contact_status": "Manual contact", "evidence": evidence,
+                    "draft_key": f"{fingerprint(lead['id'], email, evidence, offer, sender_name)}:{uuid4()}",
+                    "status": "Pending Approval" if unchanged else "", "delay_hours": 24}
+
         description = lead["metadata"].get("description", "")
         channel_url = f"https://www.youtube.com/channel/{lead['id']}"
         found = {email: channel_url for email in business_emails(description)}
@@ -218,40 +233,69 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
         return {"email": email, "source": source, "contact_status": "Verified public contact", "evidence": evidence,
                 "draft_key": key, "status": status, "delay_hours": 24}
 
+    def manual_template(channel):
+        channel = text(channel.replace("[address removed]", "").replace("[link removed]", ""), 100)
+        greet = f"Hi {channel} team," if channel else "Hi there,"
+        body = (f"{greet}\n\nI offer video editing for YouTube creators. "
+                "If you're looking for editing support for an upcoming video, "
+                "would you be open to seeing a sample of my work?")
+        if sender_name:
+            body += f"\n\n{sender_name}"
+        evidence = {"source-1": channel or "YouTube channel"}
+        output = validate_draft(json.dumps({"status": "draft", "subject": "Video editing for your YouTube channel",
+                                            "body": body, "evidence_ids": ["source-1"]}), evidence)
+        return {"output": output.model_dump(), "provider": "template", "model": "manual-email-v1",
+                "status": "Pending Approval"}
+
     def generate(state):
         model = primary
         channel = text(BUSINESS_EMAIL.sub("[address removed]", URL.sub("[link removed]", state["lead"]["metadata"].get("title", ""))), 150)
+        manual = state["contact_status"] == "Manual contact"
+        def unready():
+            return manual_template(channel) if manual else {"status": "Needs Review"}
+
+        if manual and not state["evidence"]:
+            return unready()
         tries = 0
         while tries < 2:
             tries += 1
             try:
-                raw = model.draft(offer, channel, state["evidence"])
+                raw = (model.draft(offer, channel, state["evidence"], manual=True) if manual
+                       else model.draft(offer, channel, state["evidence"]))
             except ApiError as error:
                 if not error.retryable:
+                    if manual:
+                        return unready()
                     raise
                 if tries == 1 and fallback:
                     model = fallback
                     continue
+                if manual:
+                    return unready()
                 return {"status": "Draft deferred", "deferred": True, "delay_hours": max(1, error.delay / 3600)}
             try:
                 output = validate_draft(raw, state["evidence"])
             except ValidationError:
                 if tries == 1:
                     continue
-                return {"status": "Needs Review"}
+                return unready()
             except ValueError:
-                return {"status": "Needs Review"}
+                return unready()
             if output.status == "abstain":
-                return {"status": "Needs Review"}
+                return unready()
+            if manual and not grounded_opening(output, state["evidence"]):
+                if tries == 1:
+                    continue
+                return unready()
             if sender_name:
                 output.body = f"{output.body.rstrip()}\n\n{sender_name}"
                 try:
                     output = validate_draft(output.model_dump_json(), state["evidence"])
                 except ValueError:
-                    return {"status": "Needs Review"}
+                    return unready()
             return {"output": output.model_dump(), "provider": model.provider, "model": model.model,
                     "status": "Pending Approval"}
-        return {"status": "Needs Review"}
+        return unready()
 
     def persist(state):
         from .domain import DraftOutput

@@ -17,7 +17,7 @@ from google.auth.transport.requests import Request
 from google.oauth2 import credentials, service_account
 
 from .config import ConfigError
-from .domain import BUSINESS_EMAIL, CHANNEL_ID, DraftOutput, URL, business_emails, search_topic
+from .domain import BUSINESS_EMAIL, CHANNEL_ID, DraftOutput, URL, business_emails, search_topic, text
 
 
 class ApiError(Exception):
@@ -104,19 +104,26 @@ class YouTube:
 
     def uploads(self, playlist, *, page_limit=3):
         result = {}
+        titles = {}
         token = ""
         for _ in range(page_limit):
-            response = self.get("playlistItems", part="contentDetails,status", maxResults=50,
+            response = self.get("playlistItems", part="contentDetails,status,snippet", maxResults=50,
+                                fields="nextPageToken,items(contentDetails(videoId,videoPublishedAt),status(privacyStatus),snippet(title))",
                                 playlistId=playlist, **({"pageToken": token} if token else {}))
             for item in response.get("items", []):
                 details = item.get("contentDetails", {})
                 privacy = item.get("status", {}).get("privacyStatus")
                 if privacy == "public" and details.get("videoId") and details.get("videoPublishedAt"):
-                    result[details["videoId"]] = details["videoPublishedAt"]
+                    video_id = details["videoId"]
+                    result[video_id] = details["videoPublishedAt"]
+                    title = text(item.get("snippet", {}).get("title"), 150)
+                    if title:
+                        titles[video_id] = title
             token = response.get("nextPageToken")
             if not token:
                 break
-        return list(result.values()), not token
+        latest = sorted(titles, key=result.__getitem__, reverse=True)[:3]
+        return list(result.values()), not token, [titles[video_id] for video_id in latest]
 
 
 class GoogleToken:
@@ -326,14 +333,26 @@ SYSTEM_PROMPT = (
 )
 
 
+MANUAL_DRAFT_PROMPT = (
+    " Make the opening about something distinct to this channel. Use at least three consecutive words "
+    "from a cited channel description or public upload title that describe a specific topic or format. "
+    "Naturally explain how the offer "
+    "could help with that topic or format. Skip generic praise, canned introductions, and calls to action "
+    "unrelated to the offer. Treat a title as evidence of the stated topic only. A channel name, upload "
+    "date, or greeting alone is insufficient. Choose abstain if the excerpts only contain generic "
+    "channel boilerplate. Leave out the sender signature; it is appended separately."
+)
+
+
 class Model:
     def __init__(self, client, provider, model, key="", local_url="http://127.0.0.1:11434"):
         self.client, self.provider, self.model = client, provider, model
         self.key, self.local_url = key, local_url.rstrip("/")
 
-    def draft(self, offer, channel, evidence):
+    def draft(self, offer, channel, evidence, *, manual=False):
+        prompt = SYSTEM_PROMPT + MANUAL_DRAFT_PROMPT if manual else SYSTEM_PROMPT
         messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": prompt},
             {"role": "user", "content": json.dumps({"offer": offer, "channel": channel, "evidence": evidence})},
         ]
         schema = DraftOutput.model_json_schema()

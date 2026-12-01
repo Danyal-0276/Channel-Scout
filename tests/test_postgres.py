@@ -266,7 +266,10 @@ def test_manual_email_readies_draft_and_changed_address_blocks_approval(postgres
     sheet.rows = rows
     assert import_manual_emails(db, sheet) == 1
     assert import_manual_emails(db, sheet) == 0
-    run_drafting(db, None, None, "Video editing", set(), 10, {}, sender_name="Abdullah")
+    gateway = SimpleNamespace(provider="fixture", model="stub", draft=lambda *args, **kwargs: DraftOutput(
+        status="abstain", subject="", body="", evidence_ids=[],
+    ).model_dump_json())
+    run_drafting(db, gateway, None, "Video editing", set(), 10, {}, sender_name="Abdullah")
     sync_sheets(db, sheet, 10, {})
     visible = dict(zip(LEAD_HEADERS, sheet.tabs["Leads"][1]))
     assert visible["Contact Email"] == "manual@example.com"
@@ -281,7 +284,7 @@ def test_manual_email_readies_draft_and_changed_address_blocks_approval(postgres
     run_sender(db, sheet, None, False, 5, 7, report)
     assert report["blocked"] == 1 and "eligible" not in report
     assert import_manual_emails(db, sheet) == 1
-    run_drafting(db, None, None, "Video editing", set(), 10, {}, sender_name="Abdullah")
+    run_drafting(db, gateway, None, "Video editing", set(), 10, {}, sender_name="Abdullah")
     latest = db.latest_draft(channel)
     assert latest["recipient"] == "changed@example.com"
     assert str(latest["id"]) != visible["Draft ID"]
