@@ -1,6 +1,6 @@
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -338,7 +338,46 @@ def test_rolling_discovery_checks_one_due_keyword_per_run(postgres):
             calls.append((keyword["query"], pages, keyword["recent_first"]))
             return {"UC" + "C" * 22: None}, 1
 
-    for _ in range(2):
-        run_discovery(db, sheet, RollingYouTube(), False, 10, {}, rolling=True)
+    stamp = (datetime.now(timezone.utc) + timedelta(hours=2)).replace(minute=20)
+    run_discovery(db, sheet, RollingYouTube(), False, 10, {}, rolling=True, now=stamp)
+    assert len(calls) == 1
+    run_discovery(db, sheet, RollingYouTube(), False, 10, {}, rolling=True, now=stamp)
     assert set(calls) == {("Podcast", 1, True), ("Interviews", 1, False)}
     assert len(calls) == 2
+
+    db.execute("UPDATE keywords SET next_run_at=now()")
+    bonus = stamp.replace(hour=stamp.hour - stamp.hour % 2, minute=0)
+    run_discovery(db, sheet, RollingYouTube(), False, 10, {}, rolling=True, now=bonus)
+    assert len(calls) == 4
+
+
+
+@pytest.mark.postgres
+def test_discovery_adds_public_email_from_consistent_video_descriptions(postgres):
+    db, _ = postgres
+    sheet = SheetFixture()
+
+    class VideoEvidence(YouTubeFixture):
+        def channels(self, ids):
+            channel = super().channels(ids)[0]
+            channel["snippet"]["description"] = "We discuss savings and investing with independent experts."
+            channel["contentDetails"] = {"relatedPlaylists": {"uploads": "fixture"}}
+            return [channel]
+
+        def uploads(self, playlist, *, page_limit):
+            assert playlist == "fixture" and page_limit == 1
+            return [], True, ["Retirement planning for freelancers"], ["latest", "older"]
+
+        def public_video_descriptions(self, video_ids):
+            assert video_ids == ["latest", "older"]
+            return {video: {"channelId": "UC" + "C" * 22,
+                            "description": "For business inquiries: public@example.com"} for video in video_ids}
+
+    report = {}
+    run_discovery(db, sheet, VideoEvidence(), False, 10, report)
+    assert report["new_public_contacts"] == report["new_leads"] == 1
+    sync_sheets(db, sheet, 10, {})
+    row = dict(zip(LEAD_HEADERS, sheet.tabs["Leads"][1]))
+    assert row["Contact Email"] == "public@example.com"
+    assert row["Contact Source URL"] == "https://www.youtube.com/watch?v=latest"
+    assert row["Priority"] == "High"

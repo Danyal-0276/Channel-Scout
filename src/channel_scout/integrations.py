@@ -123,8 +123,18 @@ class YouTube:
             token = response.get("nextPageToken")
             if not token:
                 break
-        latest = sorted(titles, key=result.__getitem__, reverse=True)[:3]
-        return list(result.values()), not token, [titles[video_id] for video_id in latest]
+        latest = sorted(result, key=result.__getitem__, reverse=True)[:3]
+        return list(result.values()), not token, [titles[video_id] for video_id in latest if video_id in titles], latest
+
+    def public_video_descriptions(self, video_ids):
+        items = {}
+        for position in range(0, len(video_ids), 50):
+            batch = video_ids[position:position + 50]
+            result = self.get("videos", part="snippet,status", id=",".join(batch),
+                              fields="items(id,snippet(channelId,description),status(privacyStatus))")
+            items.update((item["id"], item["snippet"]) for item in result.get("items", [])
+                         if item.get("status", {}).get("privacyStatus") == "public" and "snippet" in item)
+        return items
 
 
 class GoogleToken:

@@ -17,7 +17,7 @@ from .integrations import ApiError, Gmail, GoogleToken, Model, Sheets, YouTube
 from .operator_settings import draft_profile, read_settings, setup_settings
 from .outreach import export_review_csv, outreach_window_open, run_sender
 from .sheets_sync import import_manual_emails, sync_sheets
-from .workflows import evidence_packet, run_discovery, run_drafting
+from .workflows import channel_evidence, run_discovery, run_drafting
 
 
 def parser():
@@ -28,7 +28,7 @@ def parser():
                  "sender-pause", "sender-enable", "send-status", "job-status"):
         commands.add_parser(name)
     discover = commands.add_parser("discover")
-    discover.add_argument("--rolling", action="store_true", help="Search one due keyword and one page per scheduled check")
+    discover.add_argument("--rolling", action="store_true", help="Search one page per keyword with a second niche in selected quota slots")
     draft = commands.add_parser("draft")
     draft.add_argument("--refresh", action="store_true", help="Recheck current pending drafts in addition to due leads")
     export = commands.add_parser("export-outreach")
@@ -101,7 +101,8 @@ def revise_draft(db, channel_id, path):
         ).fetchone()
         if not current or not current["contact_email"]:
             raise ConfigError("The lead needs a current verified contact before revising the draft")
-        evidence = evidence_packet(current["metadata"].get("description", ""))
+        contact = current["metadata"].get("video_public_contact")
+        evidence = channel_evidence(current["metadata"], include_titles=bool(contact and current["contact_source"] == contact["source"]))
         output = validate_draft(path.read_text(encoding="utf-8-sig"), evidence)
         if output.status != "draft":
             raise ConfigError("A revised draft must have draft status")

@@ -42,7 +42,7 @@ Discovery starts at :00, :20, and :40. Drafting follows 10 minutes later and She
 .\scripts\register-jobs.ps1 -IncludeDiscoveryAndSync -IncludeDrafting
 ```
 
-The scheduled discovery command uses `discover --rolling`. It rotates through due keyword rows and requests one YouTube search page per run. Video searches prefer recent uploads. At 20-minute intervals this fits up to 72 search pages per day before retries. Results depend on filters, quota and duplicates. A manual `discover` keeps its multi-page behavior.
+The scheduled discovery command uses `discover --rolling`. It rotates through due keyword rows and requests one YouTube search page for most runs. At the first run of every other hour it can check two niches. Video searches prefer recent uploads. The schedule uses up to 84 search calls per day before retries within the 90-call application budget. Results depend on filters, quota and duplicates. A manual `discover` keeps its multi-page behavior.
 
 Use `scripts/register-jobs.ps1 -IncludeSending` for the sender. It checks every five minutes from 10:00 to 10:55 p.m. Pakistan time. The application also enforces that window for live sending. Drafts require valid approval and there is a daily cap of up to 25. Eligible approved drafts above the cap wait for another night while approval remains valid. Add `-UpdateSchedule` when applying the schedule to existing tasks.
 

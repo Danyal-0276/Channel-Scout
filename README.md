@@ -62,7 +62,7 @@ Once those are ready, run one manual cycle:
 & $python -m channel_scout.cli sync-sheets
 ```
 
-On Windows, discovery, drafting, and Sheet sync run every 20 minutes while the PC is available and the user is signed in. Rolling discovery searches one due keyword per run. Approved outreach sends from 10 to 11 p.m. Pakistan time. [Scheduling and cloud deployment](docs/operations.md#scheduling)
+On Windows, discovery, drafting, and Sheet sync run every 20 minutes while the PC is available and the user is signed in. Rolling discovery searches one due keyword on most runs and two on selected runs. Approved outreach sends from 10 to 11 p.m. Pakistan time. [Scheduling and cloud deployment](docs/operations.md#scheduling)
 
 <a name="scout-approval-and-sending"></a>
 <h2 align="center">Approval and sending</h2>

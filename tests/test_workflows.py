@@ -66,7 +66,7 @@ def test_discovery_graph_keeps_match_source_and_honors_incomplete_upload_history
             "contentDetails": {"relatedPlaylists": {"uploads": "playlist"}}}
     db = SimpleNamespace(ingest=lambda keyword, rows: {row["id"] for row in rows})
     api = SimpleNamespace(search=lambda keyword, pages: ({CHANNEL: "video-id"}, 2),
-                          channels=lambda ids: [item], uploads=lambda _: ([], False, []))
+                          channels=lambda ids: [item], uploads=lambda *_, **__: ([], False, [], []))
     result = discovery_graph(db, api, True, NOW).invoke({"keyword": {"mode": "video"}, "pages": 1})
     assert result["raw_hits"] == 2
     assert result["records"][0]["selection"] == "Needs Review"
@@ -102,9 +102,10 @@ def test_youtube_upload_titles_use_only_public_items_and_most_recent_first():
         ]})
 
     with httpx.Client(transport=httpx.MockTransport(reply)) as client:
-        dates, complete, titles = YouTube(client, "synthetic-key", lambda _: None).uploads("playlist")
+        dates, complete, titles, ids = YouTube(client, "synthetic-key", lambda _: None).uploads("playlist")
     assert complete and len(dates) == 2
     assert titles == ["The latest interview topic", "An older interview topic"]
+    assert ids == ["second", "first"]
 
 
 @pytest.mark.parametrize("value", [
@@ -348,3 +349,20 @@ def test_append_leads_updates_index_before_inline_projection(monkeypatch):
     index = {"existing": 2}
     sheets_sync.append_leads(sheet, [{"id": CHANNEL}], index)
     assert index == {"existing": 2, CHANNEL: 3}
+
+
+
+def test_public_video_contact_rejects_conflicting_and_other_channels():
+    from channel_scout.workflows import repeated_video_contact
+
+    videos = {
+        "a": {"channelId": CHANNEL, "description": "For business inquiries: public@example.com"},
+        "b": {"channelId": "another-channel", "description": "For business inquiries: public@example.com"},
+        "c": {"channelId": CHANNEL, "description": "For business inquiries: other@example.com"},
+    }
+    assert repeated_video_contact(CHANNEL, ["a", "b"], videos) is None
+    assert repeated_video_contact(CHANNEL, ["a", "c"], videos) is None
+    videos["b"]["channelId"] = CHANNEL
+    assert repeated_video_contact(CHANNEL, ["a", "b"], videos) == {
+        "email": "public@example.com", "source": "https://www.youtube.com/watch?v=a",
+    }

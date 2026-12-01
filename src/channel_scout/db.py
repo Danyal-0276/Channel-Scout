@@ -127,16 +127,19 @@ class Database:
                 )
                 if "public_email" in row and row["selection"] != "Excluded":
                     email = row["public_email"]
-                    source = f"https://www.youtube.com/channel/{row['id']}"
+                    channel_source = f"https://www.youtube.com/channel/{row['id']}"
+                    source = row.get("public_email_source", channel_source) if email else None
                     self.execute(
                         """UPDATE channels SET contact_email=%s,contact_source=%s,contact_status=%s,
-                           draft_status=CASE WHEN draft_status='Pending Approval' THEN 'Needs Review' ELSE draft_status END,
-                           draft_due=now()
+                           draft_status=CASE WHEN draft_status='Pending Approval' AND contact_email IS DISTINCT FROM %s
+                                             THEN 'Needs Review' ELSE draft_status END,
+                           draft_due=CASE WHEN contact_email IS DISTINCT FROM %s THEN now() ELSE draft_due END
                            WHERE id=%s AND contact_status NOT IN ('Manual contact','Invalid manual email')
-                           AND (contact_source=%s OR (%s::text IS NOT NULL AND contact_email IS NULL))
-                           AND contact_email IS DISTINCT FROM %s""",
-                        (email, source if email else None, "Verified public contact" if email else "Unchecked",
-                         row["id"], source, email, email),
+                           AND (contact_source=%s OR starts_with(contact_source,'https://www.youtube.com/watch?v=')
+                                OR (%s::text IS NOT NULL AND contact_email IS NULL))
+                           AND (contact_email,contact_source) IS DISTINCT FROM (%s,%s)""",
+                        (email, source, "Verified public contact" if email else "Unchecked", email, email,
+                         row["id"], channel_source, email, email, source),
                     )
                 self.execute(
                     """INSERT INTO channel_matches (channel_id,keyword_id,video_id,selection,selection_reason,location_match)

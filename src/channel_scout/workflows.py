@@ -22,6 +22,25 @@ class DiscoveryState(TypedDict, total=False):
     new_ids: set[str]
 
 
+def repeated_video_contact(channel_id, video_ids, descriptions):
+    matches = {}
+    for video_id in video_ids:
+        video = descriptions.get(video_id, {})
+        if video.get("channelId") != channel_id:
+            continue
+        addresses = business_emails(str(video.get("description") or ""))
+        if len(addresses) > 1:
+            return None
+        if addresses:
+            email = next(iter(addresses))
+            matches.setdefault(email, []).append(video_id)
+    if len(matches) == 1:
+        email, sources = next(iter(matches.items()))
+        if len(sources) >= 2:
+            return {"email": email, "source": f"https://www.youtube.com/watch?v={sources[0]}"}
+    return None
+
+
 def discovery_graph(db, youtube, activity_enabled, now):
     def search(state):
         matches, hits = youtube.search(state["keyword"], state["pages"])
@@ -32,6 +51,7 @@ def discovery_graph(db, youtube, activity_enabled, now):
 
     def filter_channels(state):
         records = []
+        video_candidates = {}
         criteria = state["keyword"].get("criteria", {})
         for item in state["candidates"]:
             channel_id = item["id"]
@@ -55,10 +75,12 @@ def discovery_graph(db, youtube, activity_enabled, now):
                 reason = location_reason
             playlist = item.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
             activity = "Unknown"
-            publishes, upload_titles = [], []
+            publishes, upload_titles, upload_ids = [], [], []
             if selection == "Qualified" and playlist:
                 try:
-                    publishes, complete, upload_titles = youtube.uploads(playlist)
+                    publishes, complete, upload_titles, upload_ids = youtube.uploads(
+                        playlist, page_limit=3 if activity_enabled else 1
+                    )
                     if activity_enabled:
                         activity = classify_activity(publishes, complete, now)
                 except ApiError as error:
@@ -79,8 +101,19 @@ def discovery_graph(db, youtube, activity_enabled, now):
             }
             addresses = business_emails(description) if selection != "Excluded" else set()
             public_email = next(iter(addresses)) if len(addresses) == 1 else None
+            if selection == "Qualified" and not addresses and len(upload_ids) >= 2:
+                video_candidates[channel_id] = upload_ids
             records.append(dict(id=channel_id, metadata=details, selection=selection, reason=reason,
                                 match=state["matches"][channel_id], location_match=location, public_email=public_email))
+        if video_candidates:
+            ids = list(dict.fromkeys(video for group in video_candidates.values() for video in group))
+            descriptions = youtube.public_video_descriptions(ids)
+            for row in records:
+                contact = repeated_video_contact(row["id"], video_candidates.get(row["id"], []), descriptions)
+                if contact:
+                    row["public_email"] = contact["email"]
+                    row["public_email_source"] = contact["source"]
+                    row["metadata"]["video_public_contact"] = contact
         return {"records": records}
 
     def persist(state):
@@ -97,12 +130,14 @@ def discovery_graph(db, youtube, activity_enabled, now):
     return graph.compile()
 
 
-def run_discovery(db, sheets, youtube, activity_enabled, limit, report, *, rolling=False):
-    now = datetime.now(timezone.utc)
+def run_discovery(db, sheets, youtube, activity_enabled, limit, report, *, rolling=False, now=None):
+    now = now or datetime.now(timezone.utc)
     keywords, invalid = parse_keywords(sheets.rows(f"'Keywords'!A1:{KEYWORD_LAST}"))
     due = db.keywords(keywords)
     if rolling:
-        limit = 1
+        # 72 normal slots and up to 12 extra searches leave room in the 90-call daily budget.
+        extra_search_slot = (now.hour % 2 == 0 and now.minute < 20)
+        limit = min(limit, 2 if extra_search_slot else 1)
     modes = Counter((row["niche"].casefold(), row["query"].casefold(), fingerprint(row["criteria"])) for row in keywords)
     graph = discovery_graph(db, youtube, activity_enabled, now)
     totals = {}
@@ -148,7 +183,7 @@ def run_discovery(db, sheets, youtube, activity_enabled, limit, report, *, rolli
     result = Counter(totals.values())
     report.update(raw_hits=raw, unique_channels=len(totals), qualified=result["Qualified"],
                   needs_review=result["Needs Review"], excluded=result["Excluded"], new_leads=len(new),
-                  verified_contacts=len(public_contacts),
+                  verified_contacts=len(public_contacts), new_public_contacts=len(new & public_contacts),
                   already_known=max(0, result["Qualified"] - len(new)), errors=errors + invalid,
                   deferred=deferred + (0 if rolling else max(0, len(due) - limit)),
                   keywords_waiting=max(0, len(due) - limit) if rolling else 0, keywords=details)
@@ -182,6 +217,19 @@ def evidence_packet(description):
 
 
 
+def channel_evidence(metadata, *, include_titles=False):
+    description = evidence_packet(metadata.get("description", ""))
+    if not include_titles:
+        return description
+    excerpts = [
+        "Public upload title: " + title
+        for entry in metadata.get("recent_upload_titles", [])[:2]
+        if len((title := text(BUSINESS_EMAIL.sub("", URL.sub("", entry)), 150)).split()) >= 3
+    ]
+    excerpts.extend(description.values())
+    return {f"source-{i}": excerpt for i, excerpt in enumerate(excerpts[:4], 1)}
+
+
 def grounded_opening(output, evidence):
     opening = re.sub(r"^(?:hi|hello|hey|dear)\b[^\n]*\n+", "", output.body.lstrip(), flags=re.IGNORECASE)
     observed = " ".join(re.findall(r"\w+", place_text(opening[:320])))
@@ -205,14 +253,7 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
             previous = db.latest_draft(lead["id"])
             unchanged = (previous and lead["draft_status"] == "Pending Approval"
                          and previous["recipient"] == email)
-            metadata = lead["metadata"]
-            excerpts = [
-                "Public upload title: " + title
-                for entry in metadata.get("recent_upload_titles", [])[:2]
-                if len((title := text(BUSINESS_EMAIL.sub("", URL.sub("", entry)), 150)).split()) >= 3
-            ]
-            excerpts.extend(evidence_packet(metadata.get("description", "")).values())
-            evidence = {f"source-{i}": excerpt for i, excerpt in enumerate(excerpts[:4], 1)}
+            evidence = channel_evidence(lead["metadata"], include_titles=True)
             return {"email": email, "contact_status": "Manual contact", "evidence": evidence,
                     "draft_key": f"{fingerprint(lead['id'], email, evidence, offer, sender_name)}:{uuid4()}",
                     "status": "Pending Approval" if unchanged else "", "delay_hours": 24}
@@ -220,6 +261,9 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
         description = lead["metadata"].get("description", "")
         channel_url = f"https://www.youtube.com/channel/{lead['id']}"
         found = {email: channel_url for email in business_emails(description)}
+        video_contact = lead["metadata"].get("video_public_contact")
+        if not found and video_contact:
+            found[video_contact["email"]] = video_contact["source"]
         contact_lookup_failed = False
         for url in public_contact_urls(description, hosts) if not found else []:
             try:
@@ -232,7 +276,7 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
             return {"contact_status": label, "status": "Needs Review",
                     "delay_hours": 1 if contact_lookup_failed else 168, "deferred": contact_lookup_failed}
         email, source = next(iter(found.items()))
-        evidence = evidence_packet(description)
+        evidence = channel_evidence(lead["metadata"], include_titles=bool(video_contact and source == video_contact["source"]))
         previous = db.latest_draft(lead["id"])
         profile = (offer, sender_name) if sender_name else offer
         key = fingerprint(lead["id"], email, profile, evidence, SYSTEM_PROMPT, primary.provider, primary.model,
