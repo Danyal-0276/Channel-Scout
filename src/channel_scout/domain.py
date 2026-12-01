@@ -189,13 +189,17 @@ def parse_keywords(rows: list[list]) -> tuple[list[dict], int]:
         if enabled in {"", "false", "no", "0"}:
             continue
         niche = text(row.get("niche"), 100)
-        query = text(row.get("keyword"), 200)
+        queries = [
+            text(phrase, 200)
+            for phrase in re.split(r"[,\r\n]+", str(row.get("keyword") or ""))
+            if phrase.strip()
+        ]
         mode = str(row.get("search mode") or "channel").strip().lower()
         mode = {"channel search": "channel", "video search": "video"}.get(mode, mode)
         if (
             enabled not in {"true", "yes", "1"}
             or not niche
-            or not query
+            or not queries
             or mode not in {"channel", "video"}
         ):
             invalid += 1
@@ -206,16 +210,17 @@ def parse_keywords(rows: list[list]) -> tuple[list[dict], int]:
             invalid += 1
             continue
         target = text(row.get("target format"), 60)
-        identity = (niche.casefold(), query.casefold(), mode)
-        key = fingerprint(*identity, criteria) if criteria else fingerprint(*identity)
-        records[key] = dict(
-            id=key,
-            niche=niche,
-            query=query,
-            mode=mode,
-            target_format=target,
-            criteria=criteria,
-        )
+        for query in queries:
+            identity = (niche.casefold(), query.casefold(), mode)
+            key = fingerprint(*identity, criteria) if criteria else fingerprint(*identity)
+            records[key] = dict(
+                id=key,
+                niche=niche,
+                query=query,
+                mode=mode,
+                target_format=target,
+                criteria=criteria,
+            )
     return list(records.values()), invalid
 
 

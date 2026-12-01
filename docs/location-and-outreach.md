@@ -2,7 +2,7 @@
 
 ## Set up a search
 
-In `Keywords`, add the niche, search term, and enabled flag. Add optional criteria to the same row. Duplicate the row to run the same keyword for a different area.
+In `Keywords`, add a niche and one or more search phrases, then enable the row. Separate phrases with commas or line breaks. Each phrase is searched separately using the same niche, search mode, and filters. Add optional criteria to the same row. Duplicate the row to run the same keyword for a different area.
 
 | Field | How it works |
 | --- | --- |

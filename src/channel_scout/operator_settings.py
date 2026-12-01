@@ -59,7 +59,7 @@ def setup_settings(sheets):
         ("Gmail mailbox", "Authorize separately", "Abdullah signs in to Google and grants send-only access. Keep credentials in the local environment file."),
         ("Discovery settings", "", ""),
         ("Run discovery", "Yes", "Yes processes enabled keyword rows at the next scheduled check. No pauses searches."),
-        ("Search profiles", f'=HYPERLINK("#gid={tabs["Keywords"]}","Open Keywords")', "Edit keyword, niche, search mode, format, country, city or town, and filters per row."),
+        ("Search profiles", f'=HYPERLINK("#gid={tabs["Keywords"]}","Open Keywords")', "Separate search phrases with commas or line breaks. All phrases in a row share the niche, search mode, format, and filters."),
         ("Default subscriber range", "1,000 to 1,000,000", "Override with minimum and maximum values in Keywords. Hidden counts go to review."),
         ("Default excluded countries", "BD, IN, PK", "Enter a custom list or None in Keywords. The filter uses reported YouTube country."),
         ("Review and sending", "", ""),

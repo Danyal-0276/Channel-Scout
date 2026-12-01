@@ -59,6 +59,31 @@ def test_old_keyword_keeps_id_and_new_areas_and_filters_are_distinct():
     }
 
 
+def test_one_niche_row_can_queue_multiple_independent_searches():
+    records, invalid = parse_keywords(
+        [
+            [*HEADERS, "Search Mode", "Target Format"],
+            ["Tech", " Laptop reviews, , phone reviews\r\n PC builds, Laptop reviews, ",
+             True, "Canada", "Toronto", "Confirmed only", 500, "", "", "Video", "Tutorial"],
+            ["Tech", "laptop reviews", True, "CA", "Toronto", "confirmed only",
+             500, "", "", "Video", "Tutorial"],
+            ["Tech", ", \n,", True],
+            ["Travel", "Podcasts, City guides", False],
+        ]
+    )
+
+    assert invalid == 1
+    assert [record["query"] for record in records] == ["laptop reviews", "phone reviews", "PC builds"]
+    assert len({record["id"] for record in records}) == 3
+    for record in records:
+        assert record["niche"] == "Tech"
+        assert record["mode"] == "video"
+        assert record["target_format"] == "Tutorial"
+        assert record["criteria"] == records[0]["criteria"]
+    assert records[0]["criteria"]["city"] == "Toronto"
+    assert records[0]["criteria"]["min_subscribers"] == 500
+
+
 def test_explicit_country_can_replace_a_default_exclusion():
     records, invalid = parse_keywords(
         [

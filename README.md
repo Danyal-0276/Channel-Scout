@@ -31,7 +31,7 @@ ChannelScout searches YouTube using keywords and filters from Google Sheets. It 
 | Tab | What to do |
 | --- | --- |
 | `Settings` | Edit the sender name, video editing offer, and call to action. Use the **Yes / No** controls to pause discovery or drafting at the next run. |
-| `Keywords` | Add a niche and search phrase on the same row. Adjust geography, subscriber bounds, search mode, and other filters per row. |
+| `Keywords` | Enter a niche and one or more search phrases on the same row. Adjust geography, subscriber bounds, search mode, and other filters per row. |
 | `Leads` | Review channel details, qualification, contact source, and draft. In the review layout, enter a missing address directly in **Outreach email**. |
 | **Approval** in `Leads` | Review the address, subject, and body. Choose **Approved** beside **Outreach email** when the recipient requested or opted in to the outreach. Choose **Not approved** to withdraw approval. |
 | `Run Log` | Check raw search hits, unique channels, new leads, contacts found, and job outcomes. |
@@ -46,7 +46,7 @@ ChannelScout searches YouTube using keywords and filters from Google Sheets. It 
 
 | Field | Accepted values and behavior |
 | --- | --- |
-| **Niche** and **Keyword** | Use a group such as `Gaming` and a phrase such as `indie game reviews`. |
+| **Niche** and **Keyword** | Use one niche such as `Gaming` and separate phrases with commas or line breaks, for example `indie game reviews, speedrunning commentary`. Each phrase gets its own search and shares the row's filters. |
 | **Enabled** | `TRUE` or `Yes` runs the row. `FALSE`, `No`, or blank skips it. |
 | **Search Mode** | **Channel** searches for channels directly and is the default. **Video** searches videos and collects their creator channels. |
 | **Target Format** | Optional preference such as `Podcast`, `Interview`, or `Tutorial`. It is recorded for review. |
