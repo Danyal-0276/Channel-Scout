@@ -281,8 +281,11 @@ def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_
         profile = (offer, sender_name) if sender_name else offer
         key = fingerprint(lead["id"], email, profile, evidence, SYSTEM_PROMPT, primary.provider, primary.model,
                           fallback.model if fallback else "")
+        archive_updated = lead.get("archive_updated_at")
+        if archive_updated:
+            key = fingerprint(key, archive_updated.isoformat())
         reviewed_key = fingerprint(lead["id"], email, evidence) + ":"
-        unchanged = previous and (
+        unchanged = previous and (not archive_updated or previous["created_at"] > archive_updated) and (
             previous["fingerprint"] == key
             or (previous["provider"] == "human" and previous["fingerprint"].startswith(reviewed_key))
         )

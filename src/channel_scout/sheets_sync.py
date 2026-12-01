@@ -7,6 +7,10 @@ from .integrations import ApiError, LEAD_HEADERS, LEAD_LAST, RUN_HEADERS
 MANUAL_EMAIL_HEADER = ["Channel ID", "Channel", "Manual outreach email"]
 INLINE_EMAIL_HEADER = ["Channel ID", "", "Outreach email"]
 INLINE_EMAIL_SOURCE = "Email source"
+LEAD_ACTION_HEADER = "Lead action"
+ARCHIVE_INLINE_EMAIL_HEADER = ["Channel ID", LEAD_ACTION_HEADER, "Outreach email"]
+ARCHIVE_ACTIONS = {"Active": None, "Archive — No email": "No email",
+                   "Archive — No reply": "No reply", "Archive — Other": "Other"}
 _VIEW_ROW = "INDEX($BH:$BH,ROW())"
 INLINE_EMAIL_FORMULA = (f'=IFERROR(IF(INDEX($BM$5:$CR,{_VIEW_ROW},23)="Verified public contact",'
                         f'INDEX($BM$5:$CR,{_VIEW_ROW},10),""),"")')
@@ -25,6 +29,11 @@ def manual_email_rows(sheets):
     headers = sheets.rows("'Leads'!A4:BK4")
     if not headers or not headers[0]:
         return None, {}
+    if headers[0][26:27] == [LEAD_ACTION_HEADER]:
+        rows = sheets.rows("'Leads'!AA5:AK", params={"valueRenderOption": "FORMULA"})
+        entries = [[row[4], row[0], row[10] if len(row) > 10 else ""] if len(row) > 4 and row[4] else []
+                   for row in rows]
+        return [ARCHIVE_INLINE_EMAIL_HEADER, *entries], row_index(entries, first=5)
     if headers[0][26:27] == [INLINE_EMAIL_SOURCE]:
         rows = sheets.rows("'Leads'!AE5:AK", params={"valueRenderOption": "FORMULA"})
         entries = [[row[0], "", row[6] if len(row) > 6 else ""] if row else [] for row in rows]
@@ -34,12 +43,14 @@ def manual_email_rows(sheets):
     return legacy_email_rows(sheets)
 
 
-def inline_lead_row(channel_id, email=INLINE_EMAIL_FORMULA):
+def inline_lead_row(channel_id, email=INLINE_EMAIL_FORMULA, action=None):
     def formula(value):
         return {"userEnteredValue": {"formulaValue": value}}
 
     cells = [formula('=LET(email,INDEX($AK:$AK,ROW()),IF(email="","",'
                      'IF(ISFORMULA(INDIRECT("AK"&ROW())),"Found by ChannelScout","Manual")))')]
+    if action is not None:
+        cells[0] = {"userEnteredValue": {"stringValue": action}}
     for column in range(1, 33):
         if column == 4:
             value = {"userEnteredValue": {"stringValue": channel_id}}
@@ -54,7 +65,7 @@ def inline_lead_row(channel_id, email=INLINE_EMAIL_FORMULA):
     return {"values": cells}
 
 
-def append_inline_leads(sheets, ids, email_index):
+def append_inline_leads(sheets, ids, email_index, *, db=None):
     missing = [channel for channel in ids if channel not in email_index]
     if not missing:
         return
@@ -65,9 +76,12 @@ def append_inline_leads(sheets, ids, email_index):
         raise ApiError("sheets", "inline_lead_rows_moved")
     sheet_id = next(t["properties"]["sheetId"] for t in sheets.metadata()["sheets"]
                     if t["properties"]["title"] == "Leads")
+    archived = db.archived_channels(missing) if db is not None else {}
     sheets.batch_update([{"updateCells": {
         "start": {"sheetId": sheet_id, "rowIndex": first - 1, "columnIndex": 26},
-        "rows": [inline_lead_row(channel) for channel in missing],
+        "rows": [inline_lead_row(channel, action=(
+            f"Archive — {archived[channel]}" if channel in archived else "Active" if db is not None else None
+        )) for channel in missing],
         "fields": "userEnteredValue",
     }}])
     if sheets.rows(f"'Leads'!AE{first}:AE{last}") != [[channel] for channel in missing]:
@@ -84,10 +98,19 @@ def manual_email_value(row):
         return None
 
 
+def import_lead_actions(db, rows, index):
+    if rows and rows[0] == ARCHIVE_INLINE_EMAIL_HEADER:
+        actions = {channel: ARCHIVE_ACTIONS[rows[number - 4][1]] for channel, number in index.items()
+                   if rows[number - 4][1] in ARCHIVE_ACTIONS}
+        return db.set_lead_actions(actions)
+    return 0
+
+
 def import_manual_emails(db, sheets):
     rows, index = manual_email_rows(sheets)
     if rows is None:
         return 0
+    import_lead_actions(db, rows, index)
     return sum(db.set_manual_email(channel, manual_email_value(rows[number - 4]))
                for channel, number in index.items())
 
@@ -183,6 +206,7 @@ def sync_sheets(db, sheets, limit, report):
         raise ApiError("sheets", "run_setup_sheets_or_repair_headers")
     lead_index = row_index(sheets.rows(f"'Leads'!A2:{LEAD_LAST}"))
     email_rows, email_index = manual_email_rows(sheets)
+    report["lead_actions_synced"] = import_lead_actions(db, email_rows, email_index)
     pending = db.pending_channels(limit)
     new_leads = [
         lead for lead in pending if lead["id"] not in lead_index and (
@@ -205,8 +229,9 @@ def sync_sheets(db, sheets, limit, report):
         if any(check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in existing):
             raise ApiError("sheets", "projection_verification_failed")
     if email_rows is not None:
-        if email_rows[0] == INLINE_EMAIL_HEADER:
-            append_inline_leads(sheets, lead_index, email_index)
+        if email_rows[0] in (INLINE_EMAIL_HEADER, ARCHIVE_INLINE_EMAIL_HEADER):
+            append_inline_leads(sheets, lead_index, email_index,
+                                db=db if email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER else None)
             _, email_index = legacy_email_rows(sheets)
         missing = [[channel] for channel in lead_index if channel not in email_index]
         if missing:

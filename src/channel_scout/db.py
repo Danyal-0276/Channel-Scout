@@ -184,9 +184,27 @@ class Database:
             (email or None, status, channel_id, status, status, email or None, status),
         ).rowcount
 
+    def set_lead_actions(self, actions):
+        if not actions:
+            return 0
+        ids, reasons = zip(*actions.items(), strict=True)
+        return self.execute(
+            """UPDATE channels c SET archive_reason=incoming.reason,archive_updated_at=now(),
+               draft_status='Needs Review',draft_due=now(),sheet_revision=sheet_revision+1
+               FROM unnest(%s::text[],%s::text[]) AS incoming(id,reason)
+               WHERE c.id=incoming.id AND c.archive_reason IS DISTINCT FROM incoming.reason""",
+            (list(ids), list(reasons)),
+        ).rowcount
+
+    def archived_channels(self, ids):
+        return {row["id"]: row["archive_reason"] for row in self.execute(
+            "SELECT id,archive_reason FROM channels WHERE id=ANY(%s) AND archive_reason IS NOT NULL", (ids,)
+        )}
+
     def drafting_queue(self, limit, refresh=False):
         return self.execute(
-            """SELECT * FROM channels WHERE selection='Qualified' AND metadata_at>now()-interval '29 days'
+            """SELECT * FROM channels WHERE selection='Qualified' AND archive_reason IS NULL
+               AND metadata_at>now()-interval '29 days'
                AND (draft_due<=now() OR (%s AND draft_status='Pending Approval'))
                AND contact_status<>'Invalid manual email'
                ORDER BY (contact_status='Manual contact') DESC,
@@ -266,7 +284,7 @@ class Database:
                LEFT JOIN LATERAL (SELECT * FROM send_attempts WHERE channel_id=c.id
                                   ORDER BY (status<>'Rejected') DESC,claimed_at DESC LIMIT 1) s ON true
                WHERE (NOT %s AND c.sheet_synced<c.sheet_revision)
-                  OR (%s AND c.selection='Qualified' AND c.metadata_at>now()-interval '29 days'
+                  OR (%s AND c.selection='Qualified' AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
                       AND c.draft_status='Pending Approval' AND c.contact_status IN ('Verified public contact','Manual contact')
                       AND c.contact_email=d.recipient AND s.status IS NULL)
                ORDER BY CASE WHEN c.selection='Excluded' THEN 2
@@ -312,7 +330,8 @@ class Database:
             """SELECT d.*,c.contact_status FROM drafts d JOIN approvals a ON a.draft_id=d.id
                JOIN channels c ON c.id=d.channel_id
                WHERE d.id=%s AND a.revoked_at IS NULL AND a.approved_at>now()-(%s*interval '1 day')
-               AND c.selection='Qualified' AND c.metadata_at>now()-interval '29 days'
+               AND c.selection='Qualified' AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
+               AND (c.archive_updated_at IS NULL OR d.created_at>c.archive_updated_at)
                AND c.contact_email=d.recipient AND c.contact_status IN ('Verified public contact','Manual contact')
                AND c.draft_status='Pending Approval'
                AND d.id=(SELECT latest.id FROM drafts latest WHERE latest.channel_id=c.id

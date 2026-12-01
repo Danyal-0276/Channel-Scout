@@ -42,6 +42,8 @@ Discovery starts at :00, :20, and :40. Drafting follows 10 minutes later and She
 .\scripts\register-jobs.ps1 -IncludeDiscoveryAndSync -IncludeDrafting
 ```
 
+On the Leads tab, set **Lead action** to **Archive \u2014 No email**, **Archive \u2014 No reply**, or **Archive \u2014 Other**. The default Lead action filter hides archived rows. The next draft or Sheets sync stores the reason in PostgreSQL. Channel IDs, contact details, and outreach history remain available for deduplication. Drafting and delivery skip archived leads. To restore a lead, use the Lead action header filter to show archived choices, set the row to **Active**, then reapply the filter. A restored lead needs a fresh draft and approval before any eligible send. Use the dropdown to archive and keep the sheet rows intact.
+
 The scheduled discovery command uses `discover --rolling`. It rotates through due keyword rows and requests one YouTube search page for most runs. At the first run of every other hour it can check two niches. Video searches prefer recent uploads. The schedule uses up to 84 search calls per day before retries within the 90-call application budget. Results depend on filters, quota and duplicates. A manual `discover` keeps its multi-page behavior.
 
 Use `scripts/register-jobs.ps1 -IncludeSending` for the sender. It checks every five minutes from 10:00 to 10:55 p.m. Pakistan time. The application also enforces that window for live sending. Drafts require valid approval and there is a daily cap of up to 25. Eligible approved drafts above the cap wait for another night while approval remains valid. Add `-UpdateSchedule` when applying the schedule to existing tasks.

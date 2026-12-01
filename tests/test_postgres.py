@@ -13,8 +13,9 @@ from channel_scout.config import Settings
 from channel_scout.db import Database
 from channel_scout.domain import DraftOutput
 from channel_scout.integrations import ApiError, LEAD_HEADERS, RUN_HEADERS
-from channel_scout.outreach import run_sender
-from channel_scout.sheets_sync import MANUAL_EMAIL_HEADER, import_manual_emails, sync_sheets
+from channel_scout.outreach import reviewed_snapshot, run_sender
+from channel_scout.sheets_sync import (INLINE_EMAIL_FORMULA, MANUAL_EMAIL_HEADER, import_manual_emails,
+                                      lead_row, sync_sheets)
 from channel_scout.workflows import run_discovery, run_drafting
 
 
@@ -89,6 +90,53 @@ def test_replay_approvals_and_concurrent_claims(postgres):
     assert winner["sent_at"] is None  # An operator confirmation does not contain the original send time.
     db.import_approvals({})
     assert db.execute("SELECT count(*) AS count FROM approvals WHERE revoked_at IS NOT NULL").fetchone()["count"] == 2
+
+
+@pytest.mark.postgres
+def test_sheet_archive_keeps_history_and_requires_fresh_approval(postgres):
+    db, _ = postgres
+    keyword = {"id": "keyword", "niche": "Business", "query": "podcast", "mode": "channel", "target_format": ""}
+    channel = "UC" + "A" * 22
+    db.keywords([keyword])
+    db.ingest(keyword, [lead(channel)])
+    recipient = "test@example.com"
+    draft_id = add_draft(db, channel, recipient, "before-archive")
+    draft = {**db.latest_draft(channel), "contact_status": "Verified public contact"}
+    approval = {"token": draft["review_token"], "evidence": "Synthetic opt-in"}
+    db.import_approvals({draft_id: approval})
+    assert db.eligible(draft_id, 7)
+
+    class ReviewSheet(SheetFixture):
+        def rows(self, address, **kwargs):
+            if address == "'Leads'!A4:BK4":
+                return [[""] * 26 + ["Lead action"]]
+            if address == "'Leads'!AA5:AK":
+                return [[self.action, "", "", "", channel, "", "", "", "", "", INLINE_EMAIL_FORMULA]]
+            return super().rows(address, **kwargs)
+
+    sheet = ReviewSheet()
+    sheet.tabs["Leads"].append(lead_row(db.pending_channels(None)[0]))
+    sheet.action = "Active"
+    assert reviewed_snapshot(sheet, draft, approval)
+    sheet.action = "Archive \u2014 No reply"
+    assert not reviewed_snapshot(sheet, draft, approval)
+    import_manual_emails(db, sheet)
+    assert db.archived_channels([channel]) == {channel: "No reply"}
+    assert db.drafting_queue(10, refresh=True) == []
+    assert db.eligible(draft_id, 7) is None
+    assert db.ingest(keyword, [lead(channel)]) == set()
+    assert db.archived_channels([channel]) == {channel: "No reply"}
+    assert db.latest_draft(channel)["id"] == draft_id
+
+    sheet.action = "Active"
+    import_manual_emails(db, sheet)
+    assert db.archived_channels([channel]) == {}
+    assert db.drafting_queue(10)[0]["id"] == channel
+    assert db.eligible(draft_id, 7) is None
+    new_id = add_draft(db, channel, recipient, "after-archive")
+    assert db.eligible(new_id, 7) is None
+    db.import_approvals({new_id: {"token": db.latest_draft(channel)["review_token"], "evidence": "Synthetic opt-in"}})
+    assert db.eligible(new_id, 7)
 
 
 class SheetFixture:
