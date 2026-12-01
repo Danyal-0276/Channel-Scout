@@ -77,8 +77,10 @@ def discovery_graph(db, youtube, activity_enabled, now):
                 "publications": publishes[:4], "recent_upload_titles": upload_titles,
                 "content_format": "Unknown", "upload_format": "Unknown",
             }
+            addresses = business_emails(description) if selection != "Excluded" else set()
+            public_email = next(iter(addresses)) if len(addresses) == 1 else None
             records.append(dict(id=channel_id, metadata=details, selection=selection, reason=reason,
-                                match=state["matches"][channel_id], location_match=location))
+                                match=state["matches"][channel_id], location_match=location, public_email=public_email))
         return {"records": records}
 
     def persist(state):
@@ -104,6 +106,7 @@ def run_discovery(db, sheets, youtube, activity_enabled, limit, report):
     totals = {}
     raw = deferred = errors = 0
     new = set()
+    public_contacts = set()
     details = []
     rank = {"Excluded": 0, "Needs Review": 1, "Qualified": 2}
     for keyword in due[:limit]:
@@ -127,6 +130,8 @@ def run_discovery(db, sheets, youtube, activity_enabled, limit, report):
         new.update(result["new_ids"])
         results = Counter(row["selection"] for row in result["records"])
         for row in result["records"]:
+            if row["public_email"]:
+                public_contacts.add(row["id"])
             if rank[row["selection"]] >= rank[totals.get(row["id"], "Excluded")]:
                 totals[row["id"]] = row["selection"]
         details.append({"niche": keyword["niche"], "keyword": keyword["query"], "mode": keyword["mode"],
@@ -137,6 +142,7 @@ def run_discovery(db, sheets, youtube, activity_enabled, limit, report):
     result = Counter(totals.values())
     report.update(raw_hits=raw, unique_channels=len(totals), qualified=result["Qualified"],
                   needs_review=result["Needs Review"], excluded=result["Excluded"], new_leads=len(new),
+                  verified_contacts=len(public_contacts),
                   already_known=max(0, result["Qualified"] - len(new)), errors=errors + invalid,
                   deferred=deferred + max(0, len(due) - limit), keywords=details)
 

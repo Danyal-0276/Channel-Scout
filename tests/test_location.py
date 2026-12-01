@@ -96,7 +96,9 @@ def test_discovery_does_not_qualify_city_mentions(policy, expected):
 @pytest.mark.parametrize(("selection", "contact", "draft", "expected"), [
     ("Qualified", "Verified public contact", "Pending Approval", "High"),
     ("Qualified", "No public email", "Needs Review", "Standard"),
-    ("Needs Review", "Verified public contact", "Pending Approval", "Review"),
+    ("Needs Review", "Verified public contact", "Pending Approval", "High"),
+    ("Qualified", "Verified public contact", "", "High"),
+    ("Needs Review", "No public email", "", "Review"),
     ("Excluded", "Verified public contact", "Pending Approval", "Excluded"),
 ])
 def test_priority_explains_workflow_readiness(selection, contact, draft, expected):

@@ -153,14 +153,17 @@ def test_end_to_end_discovery_with_ambiguous_sheet_write(postgres):
     sheet = SheetFixture()
     with db.job("discover") as report:
         run_discovery(db, sheet, YouTubeFixture(), False, 10, report)
-    assert report["new_leads"] == 1
+    assert report["new_leads"] == 1 and report["verified_contacts"] == 1
     sheet.fail_append = True
     with pytest.raises(ApiError, match="network_error"):
         sync_sheets(db, sheet, 10, {})
     sync_sheets(db, sheet, 10, {})
     assert len(sheet.tabs["Leads"]) == len(sheet.tabs["Run Log"]) == 2
     assert sheet.tabs["Leads"][0] == LEAD_HEADERS
-    assert sheet.tabs["Leads"][1][11] == "Qualified"
+    projected = dict(zip(LEAD_HEADERS, sheet.tabs["Leads"][1]))
+    assert projected["Selection Status"] == "Qualified"
+    assert projected["Contact Email"] == "booking@example.com"
+    assert projected["Priority"] == "High"
     with db.job("discover") as report:
         run_discovery(db, sheet, YouTubeFixture(), False, 10, report)
     assert report["raw_hits"] == 0
@@ -288,3 +291,29 @@ def test_manual_email_readies_draft_and_changed_address_blocks_approval(postgres
     latest = db.latest_draft(channel)
     assert latest["recipient"] == "changed@example.com"
     assert str(latest["id"]) != visible["Draft ID"]
+
+
+
+@pytest.mark.postgres
+def test_public_email_priority_and_qualified_only_without_contact(postgres):
+    db, _ = postgres
+    sheet = SheetFixture()
+    keyword = {"id": "keyword", "niche": "Business", "query": "podcast", "mode": "channel", "target_format": ""}
+    db.keywords([keyword])
+    qualified, review, with_email, with_email_review = ("UC" + ch * 22 for ch in "ABYZ")
+    db.ingest(keyword, [
+        {**lead(qualified), "public_email": None},
+        {**lead(review), "selection": "Needs Review", "public_email": None},
+        {**lead(with_email), "public_email": "business@example.com"},
+        {**lead(with_email_review), "selection": "Needs Review", "public_email": "booking@example.com"},
+    ])
+    assert db.drafting_queue(1)[0]["id"] == with_email
+    sync_sheets(db, sheet, 2, {})
+    assert [row[0] for row in sheet.tabs["Leads"][1:]] == [with_email, with_email_review]
+    sync_sheets(db, sheet, 10, {})
+    assert [row[0] for row in sheet.tabs["Leads"][1:]] == [with_email, with_email_review, qualified]
+
+    db.ingest(keyword, [{**lead(with_email), "public_email": None}])
+    sync_sheets(db, sheet, 10, {})
+    visible = dict(zip(LEAD_HEADERS, sheet.tabs["Leads"][1]))
+    assert visible["Contact Email"] == "" and visible["Priority"] == "Standard"

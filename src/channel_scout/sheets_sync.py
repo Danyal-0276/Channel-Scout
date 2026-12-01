@@ -128,7 +128,12 @@ def sync_sheets(db, sheets, limit, report):
     lead_index = row_index(sheets.rows(f"'Leads'!A2:{LEAD_LAST}"))
     email_rows, email_index = manual_email_rows(sheets)
     pending = db.pending_channels(limit)
-    new_leads = [lead for lead in pending if lead["id"] not in lead_index and lead["selection"] != "Excluded"]
+    new_leads = [
+        lead for lead in pending if lead["id"] not in lead_index and (
+            lead["selection"] == "Qualified"
+            or (lead["selection"] == "Needs Review" and lead["contact_status"] == "Verified public contact")
+        )
+    ]
     existing = [lead for lead in pending if lead["id"] in lead_index]
     append_leads(sheets, new_leads, lead_index)
     if existing:

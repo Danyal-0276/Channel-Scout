@@ -164,9 +164,11 @@ def location_result(country: str, description: str, criteria: dict) -> tuple[str
 def lead_priority(selection: str, contact: str, draft: str) -> str:
     if selection == "Excluded":
         return "Excluded"
+    if contact == "Verified public contact":
+        return "High"
     if selection == "Needs Review":
         return "Review"
-    if contact in {"Verified public contact", "Manual contact"} and draft == "Pending Approval":
+    if contact == "Manual contact" and draft == "Pending Approval":
         return "High"
     return "Standard"
 

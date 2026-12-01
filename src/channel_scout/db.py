@@ -125,6 +125,19 @@ class Database:
                          sheet_revision=channels.sheet_revision+1""",
                     (row["id"], Jsonb(row["metadata"]), row["selection"], row["reason"]),
                 )
+                if "public_email" in row and row["selection"] != "Excluded":
+                    email = row["public_email"]
+                    source = f"https://www.youtube.com/channel/{row['id']}"
+                    self.execute(
+                        """UPDATE channels SET contact_email=%s,contact_source=%s,contact_status=%s,
+                           draft_status=CASE WHEN draft_status='Pending Approval' THEN 'Needs Review' ELSE draft_status END,
+                           draft_due=now()
+                           WHERE id=%s AND contact_status NOT IN ('Manual contact','Invalid manual email')
+                           AND (contact_source=%s OR (%s::text IS NOT NULL AND contact_email IS NULL))
+                           AND contact_email IS DISTINCT FROM %s""",
+                        (email, source if email else None, "Verified public contact" if email else "Unchecked",
+                         row["id"], source, email, email),
+                    )
                 self.execute(
                     """INSERT INTO channel_matches (channel_id,keyword_id,video_id,selection,selection_reason,location_match)
                        VALUES (%s,%s,%s,%s,%s,%s)
@@ -174,6 +187,7 @@ class Database:
                AND (draft_due<=now() OR (%s AND draft_status='Pending Approval'))
                AND contact_status<>'Invalid manual email'
                ORDER BY (contact_status='Manual contact') DESC,
+                        (contact_status='Verified public contact') DESC,
                         (draft_status='Pending Approval' AND %s) DESC,draft_due,id LIMIT %s""",
             (refresh, refresh, limit),
         ).fetchall()
@@ -251,7 +265,10 @@ class Database:
                   OR (%s AND c.selection='Qualified' AND c.metadata_at>now()-interval '29 days'
                       AND c.draft_status='Pending Approval' AND c.contact_status IN ('Verified public contact','Manual contact')
                       AND c.contact_email=d.recipient AND s.status IS NULL)
-               ORDER BY c.id LIMIT %s""", (export, export, limit),
+               ORDER BY CASE WHEN c.selection='Excluded' THEN 2
+                             WHEN c.contact_status='Verified public contact' THEN 0
+                             WHEN c.selection='Qualified' THEN 1 ELSE 2 END,
+                        c.sheet_synced,c.id LIMIT %s""", (export, export, limit),
         ).fetchall()
 
     def acknowledge_channel(self, channel_id, revision):
