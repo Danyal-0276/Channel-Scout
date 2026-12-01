@@ -231,7 +231,7 @@ class Sheets:
 
     def metadata(self):
         return request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),
-                       params={"fields": "sheets(properties(sheetId,title),protectedRanges(range,warningOnly,requestingUserCanEdit,unprotectedRanges))"})
+                       params={"fields": "sheets(properties(sheetId,title),basicFilter,protectedRanges(range,warningOnly,requestingUserCanEdit,unprotectedRanges))"})
 
     def ensure_rows(self, tab, minimum):
         data = request(self.client, "sheets", "GET", self.url, headers=self.token.headers(),

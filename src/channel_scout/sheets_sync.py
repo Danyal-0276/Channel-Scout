@@ -165,7 +165,7 @@ def append_leads(sheets, leads, index):
 def lead_row(lead):
     data = lead["metadata"]
     matches = lead["matches"]
-    draft_ready = bool(data and lead["draft_status"] == "Pending Approval"
+    draft_ready = bool(data and not lead.get("archive_reason") and lead["draft_status"] == "Pending Approval"
                        and lead["contact_email"] == lead["recipient"])
     draft_id = str(lead["draft_id"]) if draft_ready else ""
     send = {"Gmail Accepted": "Sent"}.get(lead["send_status"], lead["send_status"])
@@ -196,6 +196,23 @@ def lead_row(lead):
         areas, geography or ("Any location" if matches else ""),
         lead_priority(lead["selection"], lead["contact_status"], send if draft_ready else ""),
     ]
+
+
+def refresh_lead_action_filter(sheets):
+    tab = next(tab for tab in sheets.metadata()["sheets"] if tab["properties"]["title"] == "Leads")
+    current = tab.get("basicFilter")
+    if not current:
+        return
+    specs = current.get("filterSpecs") or []
+    criteria = (next((spec["filterCriteria"] for spec in specs if spec.get("columnIndex") == 26), {})
+                if specs else current.get("criteria", {}).get("26", {}))
+    if not any(ARCHIVE_ACTIONS.get(value) for value in criteria.get("hiddenValues", [])):
+        return
+    # Sheets keeps the previous row visibility after a cell edit until its filter is reapplied.
+    current = dict(current)
+    if specs:
+        current.pop("criteria", None)
+    sheets.batch_update([{"setBasicFilter": {"filter": current}}])
 
 
 def sync_sheets(db, sheets, limit, report):
@@ -232,6 +249,8 @@ def sync_sheets(db, sheets, limit, report):
         if email_rows[0] in (INLINE_EMAIL_HEADER, ARCHIVE_INLINE_EMAIL_HEADER):
             append_inline_leads(sheets, lead_index, email_index,
                                 db=db if email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER else None)
+            if email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER:
+                refresh_lead_action_filter(sheets)
             _, email_index = legacy_email_rows(sheets)
         missing = [[channel] for channel in lead_index if channel not in email_index]
         if missing:
