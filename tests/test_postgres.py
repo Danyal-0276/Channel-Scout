@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from channel_scout.config import Settings
 from channel_scout.db import Database
 from channel_scout.domain import DraftOutput
-from channel_scout.integrations import ApiError, LEAD_HEADERS, RUN_HEADERS
+from channel_scout.integrations import ApiError, INLINE_APPROVAL_EVIDENCE, LEAD_HEADERS, RUN_HEADERS
 from channel_scout.outreach import reviewed_snapshot, run_sender
 from channel_scout.sheets_sync import (INLINE_EMAIL_FORMULA, MANUAL_EMAIL_HEADER, import_manual_emails,
                                       lead_row, sync_sheets)
@@ -112,12 +112,19 @@ def test_sheet_archive_keeps_history_and_requires_fresh_approval(postgres):
                 return [[""] * 26 + ["Lead action"]]
             if address == "'Leads'!AA5:AK":
                 return [[self.action, "", "", "", channel, "", "", "", "", "", INLINE_EMAIL_FORMULA]]
+            if address == "'Leads'!BC5:BG5":
+                return [[self.subject, str(draft_id), draft["review_token"], "", draft["body"]]]
             return super().rows(address, **kwargs)
 
     sheet = ReviewSheet()
     sheet.tabs["Leads"].append(lead_row(db.pending_channels(None)[0]))
     sheet.action = "Active"
     assert reviewed_snapshot(sheet, draft, approval)
+    inline = {**approval, "evidence": INLINE_APPROVAL_EVIDENCE}
+    sheet.subject = draft["subject"]
+    assert reviewed_snapshot(sheet, draft, inline)
+    sheet.subject = "A subject the sender never prepared"
+    assert not reviewed_snapshot(sheet, draft, inline)
     sheet.action = "Archive \u2014 No reply"
     assert not reviewed_snapshot(sheet, draft, approval)
     import_manual_emails(db, sheet)

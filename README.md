@@ -33,7 +33,7 @@ ChannelScout searches YouTube using keywords and filters from Google Sheets. It 
 | `Settings` | Edit the sender name, video editing offer, and call to action. Use the **Yes / No** controls to pause discovery or drafting at the next run. |
 | `Keywords` | Add a niche and search phrase on the same row. Adjust geography, subscriber bounds, search mode, and other filters per row. |
 | `Leads` | Review channel details, qualification, contact source, and draft. In the review layout, enter a missing address directly in **Outreach email**. |
-| `Approvals` | Review the exact draft, add recipient eligibility evidence, and choose **Yes, approved**. Use **Revoke** to withdraw approval. |
+| **Approval** in `Leads` | Review the address, subject, and body. Choose **Approved** beside **Outreach email** when the recipient requested or opted in to the outreach. Choose **Not approved** to withdraw approval. |
 | `Run Log` | Check raw search hits, unique channels, new leads, contacts found, and job outcomes. |
 
 **Lead priority.** Green highlights a verified public contact or a manual contact with a draft awaiting approval. Blue marks a standard lead. Amber indicates review, such as uncertain location or unavailable subscriber counts. Light red marks an excluded lead when it appears in the workbook. Check **Selection Status**, **Selection Reason**, and **Contact Status** for the underlying decisions.
@@ -70,7 +70,7 @@ flowchart LR
     W --> P
     P --> L["Sheets sync: Leads and Run Log"]
     L --> R["Human review in Sheets"]
-    R --> A["Protected Approvals tab"]
+    R --> A["Protected Approval dropdown in Leads"]
     A --> S["Scheduled sender"]
     P <--> S
     S --> G["Gmail API"]
@@ -80,7 +80,7 @@ flowchart LR
 1. **Discover and qualify.** The discovery job reads enabled keyword rows and uses YouTube metadata to apply subscriber, geography, and optional activity rules. It stores one record per YouTube channel ID and retains separate keyword matches. The optional 90-day activity rule starts disabled.
 2. **Find contact evidence.** ChannelScout checks public channel descriptions. For qualifying channels it can also look for a consistent business address across recent video descriptions, or check configured creator-owned contact sites. It keeps the source URL and leaves ambiguous or missing addresses for review.
 3. **Draft and validate.** The model gets a system prompt, the editing offer, and short channel-specific evidence. It writes the subject and body or abstains. Python validates the structured output and references. Search, qualification, and sending use application rules.
-4. **Review and send.** The owner approves the exact recipient, subject, and body on the protected `Approvals` tab using the draft ID, review token, and recipient eligibility evidence. A changed recipient or draft version needs fresh approval. With live sending enabled, eligible drafts can send during the **10:00–11:00 p.m. Pakistan time** window. A publicly listed address provides contact evidence. Sending additionally requires eligibility for the planned outreach.
+4. **Review and send.** The owner reviews the recipient, subject, and body, then selects **Approved** beside **Outreach email** in the Leads review layout. The approval is tied to that draft version. A changed recipient or draft version needs fresh approval. With live sending enabled, eligible drafts can send during the **10:00–11:00 p.m. Pakistan time** window. A publicly listed address provides contact evidence. Sending additionally requires eligibility for the planned outreach.
 5. **Record the outcome.** The sender uses PostgreSQL to prevent duplicate first-touch submissions by channel or recipient. **Sent** means Gmail accepted the message. The next sync displays the recorded send time when available. Uncertain submissions go to **Needs Review** for reconciliation.
 
 The sender defaults to paused and dry-run. The operator runbook covers protected approvals, Gmail OAuth, caps, suppression, and recovery. [Approval and sending instructions](docs/operations.md#owner-approval-and-sending)
@@ -118,7 +118,7 @@ Once the database and credentials are configured, run this discovery-to-draft ch
 & $scoutPython -m channel_scout.cli sync-sheets
 ```
 
-`setup-sheets` prepares the base headers, Settings, and priority colors. For an existing review workbook, the inline workflow uses the **Outreach email** and **Lead action** columns on `Leads`. The owner sets up the approval menu from [the included Apps Script](scripts/prepare_approvals.gs). [Approval dropdown setup](docs/operations.md#install-the-approval-dropdown)
+`setup-sheets` prepares the base headers, Settings, and priority colors. For an existing review workbook, the inline workflow uses the **Outreach email** and **Lead action** columns on `Leads`. The inline layout uses a protected **Approval** dropdown. Base workbooks can use the protected legacy Approvals tab. [Approval dropdown setup](docs/operations.md#install-the-approval-dropdown)
 
 <a name="scout-deployment"></a>
 <h2 align="center">Scheduling and deployment</h2>

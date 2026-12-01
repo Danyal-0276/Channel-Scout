@@ -60,11 +60,15 @@ Keep the existing Supabase database and Google Sheet. Deploy two jobs. The prepa
 
 Store the provider credentials and the Supabase session-pooler login as host secrets. Use `POSTGRES_SSLMODE=verify-full` and put the Supabase CA certificate at the path in `POSTGRES_SSLROOTCERT`. Test the cloud connection with `doctor` and the approval pipeline with `send-approved` in dry-run mode. Turn off the matching Windows tasks before enabling cloud schedules and live sending. Check the cloud job logs and the Sheet's Run Log.
 
-### Install the approval dropdown
+### Install the approval dropdown for legacy workbooks
 
 As the owner of the workbook, open Extensions > Apps Script. Add the contents of `scripts/prepare_approvals.gs` as a script file, save, then reload the Sheet. Use ChannelScout > Prepare approval rows and authorize access to the current spreadsheet on the first run. Run that menu item when you want to bring new pending drafts into the protected Approvals tab. It creates Pending rows and leaves existing decisions intact. Review the draft in Leads and enter eligibility evidence before selecting **Yes, approved**. **No** and **Revoke** block the draft. You can also enter the Draft ID, Review Token and evidence directly on the protected tab, then type **Yes, approved**.
 
 ## Owner approval and sending
+
+In the Leads review layout, use **Approval** beside **Outreach email**. Abdullah reviews the address, subject, and body on that row and selects **Approved** only for a recipient who opted in or requested this outreach. **Not approved** removes it from the queue. A different draft version resets the dropdown. The protected control permits the configured workbook owner and the Sheets service account. For this workbook, the owner is the account in `GMAIL_SENDER_EMAIL`. **Email sent** is checked when the sender records Gmail acceptance and the sheet syncs.
+
+For base workbooks using the separate legacy Approvals tab, follow these steps.
 
 1. The Sheet owner configures an `Approvals` tab with columns `Draft ID`, `Review Token`, `Decision`, and `Eligibility Evidence`. Protect the **whole tab** with strict protection, only the designated owner as editor, and no unprotected ranges. Confirm the service account can read the tab and cannot edit it.
 2. Review the exact contact email, subject, and body in `Leads`. Copy the displayed draft ID and review token into the protected tab. Enter `Approve` and the recipient's opt-in or request in `Eligibility Evidence`. To revoke, replace `Approve` with `Revoke` or clear the row. A revoked or expired version requires a new draft. A published email address is contact evidence. Gmail outreach also needs eligibility for the planned message. [Gmail program policies](https://support.google.com/mail/answer/16734397)

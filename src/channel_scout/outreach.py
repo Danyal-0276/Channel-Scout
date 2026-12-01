@@ -80,7 +80,7 @@ def reviewed_snapshot(sheets, draft, decision):
     manual = manual_email_value(entry)
     expected = draft["recipient"] if draft.get("contact_status") == "Manual contact" else ""
     if decision["evidence"] == INLINE_APPROVAL_EVIDENCE:
-        displayed = sheets.rows(f"'Leads'!BB{number}:BF{number}", params={"valueRenderOption": "UNFORMATTED_VALUE"})
+        displayed = sheets.rows(f"'Leads'!BC{number}:BG{number}", params={"valueRenderOption": "UNFORMATTED_VALUE"})
         if not displayed or len(displayed[0]) < 5:
             return False
         subject, draft_id, token, _, body = displayed[0]
