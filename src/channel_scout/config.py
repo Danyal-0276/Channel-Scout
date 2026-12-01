@@ -39,7 +39,7 @@ class Settings:
         return value
 
     def postgres(self, maintenance: bool = False) -> dict:
-        return {
+        parameters = {
             "host": self.get("POSTGRES_HOST", "127.0.0.1"),
             "port": self.integer("POSTGRES_PORT", 5432, 1, 65535),
             "dbname": self.get("POSTGRES_DB", "channel_scout"),
@@ -50,3 +50,10 @@ class Settings:
             "connect_timeout": 5,
             "application_name": "channelscout",
         }
+        sslmode = self.get("POSTGRES_SSLMODE")
+        if sslmode:
+            parameters["sslmode"] = sslmode
+        root_cert = self.get("POSTGRES_SSLROOTCERT")
+        if root_cert:
+            parameters["sslrootcert"] = str(self.root / root_cert)
+        return parameters
