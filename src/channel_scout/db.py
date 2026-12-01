@@ -158,11 +158,23 @@ class Database:
             (ids, ids),
         )
 
+    def set_manual_email(self, channel_id, email):
+        status = "Manual contact" if email else "Invalid manual email" if email is None else "Unchecked"
+        return self.execute(
+            """UPDATE channels SET contact_email=%s,contact_source=NULL,contact_status=%s,
+               draft_status='Needs Review',draft_due=now(),sheet_revision=sheet_revision+1
+               WHERE id=%s AND ((%s<>'Unchecked' AND (contact_status,contact_email) IS DISTINCT FROM (%s,%s))
+                 OR (%s='Unchecked' AND contact_status IN ('Manual contact','Invalid manual email')))""",
+            (email or None, status, channel_id, status, status, email or None, status),
+        ).rowcount
+
     def drafting_queue(self, limit, refresh=False):
         return self.execute(
             """SELECT * FROM channels WHERE selection='Qualified' AND metadata_at>now()-interval '29 days'
                AND (draft_due<=now() OR (%s AND draft_status='Pending Approval'))
-               ORDER BY (draft_status='Pending Approval' AND %s) DESC,draft_due,id LIMIT %s""",
+               AND contact_status<>'Invalid manual email'
+               ORDER BY (contact_status='Manual contact') DESC,
+                        (draft_status='Pending Approval' AND %s) DESC,draft_due,id LIMIT %s""",
             (refresh, refresh, limit),
         ).fetchall()
 
@@ -208,7 +220,8 @@ class Database:
             self.execute(
                 """UPDATE channels SET metadata='{}'::jsonb,selection='Needs Review',
                    selection_reason='metadata_expired',draft_status='Needs Review',sheet_revision=sheet_revision+1,
-                   contact_email=NULL,contact_source=NULL,contact_status='Unchecked'
+                   contact_email=CASE WHEN contact_status='Manual contact' THEN contact_email END,contact_source=NULL,
+                   contact_status=CASE WHEN contact_status IN ('Manual contact','Invalid manual email') THEN contact_status ELSE 'Unchecked' END
                    WHERE metadata<>'{}'::jsonb AND metadata_at<=now()-interval '29 days'""",
             )
             self.execute("""UPDATE channel_matches SET video_id=NULL
@@ -236,7 +249,7 @@ class Database:
                                   ORDER BY (status<>'Rejected') DESC,claimed_at DESC LIMIT 1) s ON true
                WHERE (NOT %s AND c.sheet_synced<c.sheet_revision)
                   OR (%s AND c.selection='Qualified' AND c.metadata_at>now()-interval '29 days'
-                      AND c.draft_status='Pending Approval' AND c.contact_status='Verified public contact'
+                      AND c.draft_status='Pending Approval' AND c.contact_status IN ('Verified public contact','Manual contact')
                       AND c.contact_email=d.recipient AND s.status IS NULL)
                ORDER BY c.id LIMIT %s""", (export, export, limit),
         ).fetchall()
@@ -275,11 +288,11 @@ class Database:
 
     def eligible(self, draft_id, days):
         return self.execute(
-            """SELECT d.* FROM drafts d JOIN approvals a ON a.draft_id=d.id
+            """SELECT d.*,c.contact_status FROM drafts d JOIN approvals a ON a.draft_id=d.id
                JOIN channels c ON c.id=d.channel_id
                WHERE d.id=%s AND a.revoked_at IS NULL AND a.approved_at>now()-(%s*interval '1 day')
                AND c.selection='Qualified' AND c.metadata_at>now()-interval '29 days'
-               AND c.contact_email=d.recipient AND c.contact_status='Verified public contact'
+               AND c.contact_email=d.recipient AND c.contact_status IN ('Verified public contact','Manual contact')
                AND c.draft_status='Pending Approval'
                AND d.id=(SELECT latest.id FROM drafts latest WHERE latest.channel_id=c.id
                          ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)

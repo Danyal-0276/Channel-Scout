@@ -16,7 +16,7 @@ from .domain import CHANNEL_ID, fingerprint, normalize_email, validate_draft
 from .integrations import ApiError, Gmail, GoogleToken, Model, Sheets, YouTube
 from .operator_settings import draft_profile, read_settings, setup_settings
 from .outreach import export_review_csv, run_sender
-from .sheets_sync import sync_sheets
+from .sheets_sync import import_manual_emails, sync_sheets
 from .workflows import evidence_packet, run_discovery, run_drafting
 
 
@@ -133,7 +133,8 @@ def scheduled(args, db, settings, client):
         with db.job(command) as report:
             run_discovery(db, sheets, youtube, settings.flag("ENABLE_ACTIVITY_CLASSIFICATION"), limit, report)
     elif command == "draft":
-        controls = read_settings(sheets_client(settings, client))
+        sheets = sheets_client(settings, client)
+        controls = read_settings(sheets)
         if controls.get("Prepare outreach drafts") == "No":
             print("Drafting paused in Settings.")
             return 0
@@ -141,6 +142,7 @@ def scheduled(args, db, settings, client):
         primary, fallback = model_clients(settings, client)
         hosts = {host.strip().lower() for host in settings.get("CHANNELSCOUT_CONTACT_DOMAINS").split(",") if host.strip()}
         with db.job(command) as report:
+            report['manual_emails_changed'] = import_manual_emails(db, sheets)
             run_drafting(db, primary, fallback, offer, hosts, limit, report,
                          refresh=args.refresh, sender_name=sender_name)
     elif command == "sync-sheets":

@@ -220,9 +220,26 @@ class Sheets:
             raise ApiError("sheets", "sheet_missing")
         missing = minimum - item["gridProperties"]["rowCount"]
         if missing > 0:
+            start = item["gridProperties"]["rowCount"]
+            requests = [{"appendDimension": {
+                "sheetId": item["sheetId"], "dimension": "ROWS", "length": missing}}]
+            if tab == "Leads" and self.rows("'Leads'!AA4") == [["Add / edit email"]]:
+                requests.append(self.lead_email_links(item["sheetId"], start, minimum))
             request(self.client, "sheets", "POST", self.url + ":batchUpdate", attempts=1,
-                    headers=self.token.headers(), json={"requests": [{"appendDimension": {
-                        "sheetId": item["sheetId"], "dimension": "ROWS", "length": missing}}]})
+                    headers=self.token.headers(), json={"requests": requests})
+
+    def lead_email_links(self, sheet_id, start, end):
+        base = f"https://docs.google.com/spreadsheets/d/{self.url.rsplit('/', 1)[-1]}/edit#gid={sheet_id}"
+        # Column AE holds the channel ID from the sorted review view. BI holds stable input IDs.
+        row = start + 1
+        formula = (f'=IF(AE{row}="","",IFNA(HYPERLINK("{base}&range=BK"&'
+                   f'(MATCH(AE{row},$BI$5:$BI,0)+4),"Add / edit"),""))')
+        return {"repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": start, "endRowIndex": end,
+                      "startColumnIndex": 26, "endColumnIndex": 27},
+            "cell": {"userEnteredValue": {"formulaValue": formula}},
+            "fields": "userEnteredValue",
+        }}
 
     def setup_headers(self):
         for tab, last, expected in (("Keywords", KEYWORD_LAST, KEYWORD_HEADERS),

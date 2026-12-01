@@ -14,7 +14,7 @@ from channel_scout.db import Database
 from channel_scout.domain import DraftOutput
 from channel_scout.integrations import ApiError, LEAD_HEADERS, RUN_HEADERS
 from channel_scout.outreach import run_sender
-from channel_scout.sheets_sync import sync_sheets
+from channel_scout.sheets_sync import MANUAL_EMAIL_HEADER, import_manual_emails, sync_sheets
 from channel_scout.workflows import run_discovery, run_drafting
 
 
@@ -99,7 +99,9 @@ class SheetFixture:
     def verified_approvals(self):
         return self.approvals
 
-    def rows(self, address):
+    def rows(self, address, **kwargs):
+        if 'BI4' in address:
+            return []
         tab, cells = address.replace("'", "").split("!")
         start = int("".join(x for x in cells.split(":")[0] if x.isdecimal()) or 1)
         if ":" not in cells:
@@ -243,3 +245,43 @@ def test_full_workflow_requires_matching_approval_and_keeps_uncertainty(postgres
     assert len(requests) == 1
     assert requests[0][0]["subject"] == original_subject
     assert sheet.tabs["Leads"][1][17] == "Needs Review"
+
+
+@pytest.mark.postgres
+def test_manual_email_readies_draft_and_changed_address_blocks_approval(postgres):
+    db, _ = postgres
+    sheet = SheetFixture()
+    with db.job("discover") as report:
+        run_discovery(db, sheet, YouTubeFixture(), False, 10, report)
+    sync_sheets(db, sheet, 10, {})
+    channel = sheet.tabs["Leads"][1][0]
+    read = sheet.rows
+    entries = [[channel, "Synthetic channel", " MANUAL@example.com "]]
+    def rows(address, **kwargs):
+        if "BI4" in address:
+            return [MANUAL_EMAIL_HEADER, *entries]
+        if "BK4" in address:
+            return [[""] * 60 + MANUAL_EMAIL_HEADER]
+        return read(address, **kwargs)
+    sheet.rows = rows
+    assert import_manual_emails(db, sheet) == 1
+    assert import_manual_emails(db, sheet) == 0
+    run_drafting(db, None, None, "Video editing", set(), 10, {}, sender_name="Abdullah")
+    sync_sheets(db, sheet, 10, {})
+    visible = dict(zip(LEAD_HEADERS, sheet.tabs["Leads"][1]))
+    assert visible["Contact Email"] == "manual@example.com"
+    assert visible["Outreach Status"] == "Pending Approval"
+    assert visible["Draft Body"].endswith("Abdullah")
+    sheet.approvals = [[visible["Draft ID"], visible["Review Token"], "Yes, approved", "Synthetic opt-in"]]
+    report = {}
+    run_sender(db, sheet, None, False, 5, 7, report)
+    assert report["eligible"] == 1
+    entries[0][-1] = "changed@example.com"
+    report = {}
+    run_sender(db, sheet, None, False, 5, 7, report)
+    assert report["blocked"] == 1 and "eligible" not in report
+    assert import_manual_emails(db, sheet) == 1
+    run_drafting(db, None, None, "Video editing", set(), 10, {}, sender_name="Abdullah")
+    latest = db.latest_draft(channel)
+    assert latest["recipient"] == "changed@example.com"
+    assert str(latest["id"]) != visible["Draft ID"]

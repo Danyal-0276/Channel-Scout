@@ -166,7 +166,7 @@ def lead_priority(selection: str, contact: str, draft: str) -> str:
         return "Excluded"
     if selection == "Needs Review":
         return "Review"
-    if contact == "Verified public contact" and draft == "Pending Approval":
+    if contact in {"Verified public contact", "Manual contact"} and draft == "Pending Approval":
         return "High"
     return "Standard"
 

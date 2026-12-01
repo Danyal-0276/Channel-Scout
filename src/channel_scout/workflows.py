@@ -1,7 +1,9 @@
+import json
 import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import TypedDict
+from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
@@ -168,6 +170,25 @@ def evidence_packet(description):
 def drafting_graph(db, primary, fallback, offer, hosts, now, fetch=read_contact_page, *, sender_name=""):
     def contact(state):
         lead = state["lead"]
+        if lead.get("contact_status") == "Manual contact":
+            channel = text(BUSINESS_EMAIL.sub("", URL.sub("", lead["metadata"].get("title", ""))), 100)
+            key = fingerprint(lead["id"], lead["contact_email"], "manual-email-template-v1", channel, sender_name)
+            previous = db.latest_draft(lead["id"])
+            state = {"email": lead["contact_email"], "contact_status": "Manual contact",
+                     "draft_key": f"{key}:{uuid4()}", "status": "Pending Approval", "delay_hours": 24}
+            if (previous and lead["draft_status"] == "Pending Approval"
+                    and previous["fingerprint"].startswith(key + ":")):
+                return state
+            greet = f"Hi {channel} team," if channel else "Hi there,"
+            body = (f"{greet}\n\nI offer video editing for YouTube creators. "
+                    "If you're looking for editing support for an upcoming video, "
+                    "would you be open to seeing a sample of my work?")
+            if sender_name:
+                body += f"\n\n{sender_name}"
+            evidence = {"source-1": channel or "YouTube channel"}
+            output = validate_draft(json.dumps({"status": "draft", "subject": "Video editing for your YouTube channel",
+                                                "body": body, "evidence_ids": ["source-1"]}), evidence)
+            return {**state, "output": output.model_dump(), "provider": "template", "model": "manual-email-v1"}
         description = lead["metadata"].get("description", "")
         channel_url = f"https://www.youtube.com/channel/{lead['id']}"
         found = {email: channel_url for email in business_emails(description)}

@@ -213,7 +213,7 @@ def test_sender_is_one_submission_or_dry_run(live, error, expected):
     by_header = {"Channel ID": CHANNEL, "Selection Status": "Qualified", "Contact Email": draft["recipient"],
                  "Subject": "Hello", "Draft Body": "Body", "Draft ID": str(draft_id), "Review Token": "opaque-token"}
     rows = [LEAD_HEADERS, [by_header.get(header, "") for header in LEAD_HEADERS]]
-    sheets = SimpleNamespace(verified_approvals=lambda: [approval], rows=lambda _: rows)
+    sheets = SimpleNamespace(verified_approvals=lambda: [approval], rows=lambda address, **_: [] if 'BI4' in address else rows)
     attempts = []
     submissions = []
     database = SimpleNamespace(expire_claims=lambda: 0, import_approvals=lambda _: None,

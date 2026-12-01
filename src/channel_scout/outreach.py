@@ -4,7 +4,7 @@ from uuid import UUID
 
 from .domain import normalize_email
 from .integrations import ApiError, LEAD_HEADERS, LEAD_LAST
-from .sheets_sync import lead_row
+from .sheets_sync import lead_row, manual_email_rows, manual_email_value
 
 
 REVIEW_COLUMNS = (
@@ -67,8 +67,12 @@ def reviewed_snapshot(sheets, draft, decision):
         valid_recipient = normalize_email(draft["recipient"]) == draft["recipient"]
     except ValueError:
         return False
+    email_rows, email_index = manual_email_rows(sheets)
+    number = email_index.get(draft["channel_id"])
+    manual = manual_email_value(email_rows[number - 4]) if number else ""
+    expected = draft["recipient"] if draft.get("contact_status") == "Manual contact" else ""
     return (
-        valid_recipient and row.get("Selection Status") == "Qualified"
+        manual == expected and valid_recipient and row.get("Selection Status") == "Qualified"
         and row.get("Contact Email") == draft["recipient"]
         and row.get("Subject") == draft["subject"] and row.get("Draft Body") == draft["body"]
         and row.get("Draft ID") == str(draft["id"]) and row.get("Review Token") == draft["review_token"]

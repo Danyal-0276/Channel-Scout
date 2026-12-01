@@ -1,12 +1,45 @@
 import json
 
-from .domain import lead_priority
+from .domain import lead_priority, normalize_email
 from .integrations import ApiError, LEAD_HEADERS, LEAD_LAST, RUN_HEADERS
 
 
-def row_index(rows):
+MANUAL_EMAIL_HEADER = ["Channel ID", "Channel", "Manual outreach email"]
+
+
+def manual_email_rows(sheets):
+    headers = sheets.rows("'Leads'!A4:BK4")
+    if not headers or not headers[0][60:]:
+        return None, {}
+    rows = sheets.rows("'Leads'!BI4:BK", params={"valueRenderOption": "FORMULA"})
+    if not rows:
+        return None, {}
+    if rows[0] != MANUAL_EMAIL_HEADER:
+        raise ApiError("sheets", "manual_email_headers_changed")
+    return rows, row_index(rows[1:], first=5)
+
+
+def manual_email_value(row):
+    value = str(row[2]).strip() if len(row) > 2 else ""
+    if not value:
+        return ""
+    try:
+        return normalize_email(value)
+    except ValueError:
+        return None
+
+
+def import_manual_emails(db, sheets):
+    rows, index = manual_email_rows(sheets)
+    if rows is None:
+        return 0
+    return sum(db.set_manual_email(channel, manual_email_value(rows[number - 4]))
+               for channel, number in index.items())
+
+
+def row_index(rows, first=2):
     index = {}
-    for number, row in enumerate(rows, 2):
+    for number, row in enumerate(rows, first):
         if not row:
             continue
         key = str(row[0]).strip()
@@ -93,6 +126,7 @@ def sync_sheets(db, sheets, limit, report):
     if leads != [LEAD_HEADERS] or runs != [RUN_HEADERS]:
         raise ApiError("sheets", "run_setup_sheets_or_repair_headers")
     lead_index = row_index(sheets.rows(f"'Leads'!A2:{LEAD_LAST}"))
+    email_rows, email_index = manual_email_rows(sheets)
     pending = db.pending_channels(limit)
     new_leads = [lead for lead in pending if lead["id"] not in lead_index and lead["selection"] != "Excluded"]
     existing = [lead for lead in pending if lead["id"] in lead_index]
@@ -109,6 +143,16 @@ def sync_sheets(db, sheets, limit, report):
         check_index = row_index(sheets.rows("'Leads'!A2:A"))
         if any(check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in existing):
             raise ApiError("sheets", "projection_verification_failed")
+    if email_rows is not None:
+        missing = [[channel] for channel in lead_index if channel not in email_index]
+        if missing:
+            first = max(email_index.values(), default=4) + 1
+            last = first + len(missing) - 1
+            sheets.ensure_rows("Leads", last)
+            address = f"'Leads'!BI{first}:BI{last}"
+            if sheets.rows(address):
+                raise ApiError("sheets", "manual_email_rows_moved")
+            sheets.put(address, missing)
     report["leads_synced"] = len(new_leads) + len(existing)
     for lead in pending:
         db.acknowledge_channel(lead["id"], lead["sheet_revision"])
