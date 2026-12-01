@@ -32,8 +32,8 @@ foreach ($job in $selected) {
 }
 foreach ($job in $selected) {
     $runner = Join-Path $PSScriptRoot 'run-job.ps1'
-    $powershell = (Get-Command pwsh -ErrorAction Stop).Source
-    $arguments = '-NoProfile -NonInteractive -File "{0}" -Job {1}' -f $runner, $job.Command
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Job {1}' -f $runner, $job.Command
     $action = New-ScheduledTaskAction -Execute $powershell -WorkingDirectory $root -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($job.Offset) -RepetitionInterval (New-TimeSpan -Minutes 15)
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 12)
