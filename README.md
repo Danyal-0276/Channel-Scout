@@ -5,7 +5,7 @@
 <h1 align="center">ChannelScout Agent</h1>
 
 <p align="center">
-  <strong>Find YouTube channels. Review leads. Approve outreach.</strong>
+  YouTube lead discovery and approval-based email outreach for video editors.
 </p>
 
 <p align="center">
@@ -16,82 +16,134 @@
 </p>
 
 <p align="center">
-  <a href="#scout-how-it-works">How it works</a> ·
+  <a href="#scout-workbook">Workbook guide</a> ·
+  <a href="#scout-workflow">Workflow</a> ·
   <a href="#scout-quick-start">Quick start</a> ·
-  <a href="#scout-approval-and-sending">Approval and sending</a> ·
+  <a href="#scout-deployment">Deployment</a> ·
   <a href="#scout-project-docs">Project docs</a>
 </p>
 
-ChannelScout Agent turns keywords in Google Sheets into a deduplicated list of YouTube channels. It looks for publicly listed business contacts and uses channel evidence to draft personalized outreach. LangGraph runs discovery and drafting, PostgreSQL holds the records, and Google Sheets is where you review results.
+ChannelScout searches YouTube using keywords and filters from Google Sheets. It prioritizes leads with public business emails, keeps qualified channels available for manual contact research, and drafts personalized outreach from channel evidence. PostgreSQL stores channel IDs, draft versions, approvals, and send history.
 
-<a name="scout-how-it-works"></a>
-<h2 align="center">How it works</h2>
+<a name="scout-workbook"></a>
+<h2 align="center">Workbook guide</h2>
 
-1. **Enter keywords.** In `Keywords`, add a niche, keyword, and enabled flag. Channel search is the default. Optional video search finds matching videos and traces them back to their channels.
-2. **Filter and deduplicate.** ChannelScout checks up to three result pages per keyword. It keeps channels with 1,000–1,000,000 reported subscribers, excludes reported countries `IN`, `PK`, and `BD`, and keeps channels with no country listed. A channel appears once, with its matching keywords preserved.
-3. **Review leads.** The `Leads` tab keeps selection, format, and contact status separate. Green means **Qualified**, yellow means **Needs Review**, and light red means **Excluded** when an excluded row is displayed. `Run Log` distinguishes raw search hits, unique channels, qualified leads, and contacts found.
-4. **Review drafts.** ChannelScout keeps the contact source alongside the lead and leaves the address blank when no public business contact is found. Groq or local Ollama drafts from sourced channel details and the offer you configure.
+| Tab | What to do |
+| --- | --- |
+| `Settings` | Edit the sender name, video editing offer, and call to action. Use the **Yes / No** controls to pause discovery or drafting at the next run. |
+| `Keywords` | Add a niche and search phrase on the same row. Adjust geography, subscriber bounds, search mode, and other filters per row. |
+| `Leads` | Review channel details, qualification, contact source, and draft. In the review layout, enter a missing address directly in **Outreach email**. |
+| `Approvals` | Review the exact draft, add recipient eligibility evidence, and choose **Yes, approved**. Use **Revoke** to withdraw approval. |
+| `Run Log` | Check raw search hits, unique channels, new leads, contacts found, and job outcomes. |
 
-The optional 90-day activity filter is disabled by default. Channels with hidden or unavailable subscriber counts go to review.
+**Lead priority.** Green highlights a verified public contact or a manual contact with a draft awaiting approval. Blue marks a standard lead. Amber indicates review, such as uncertain location or unavailable subscriber counts. Light red marks an excluded lead when it appears in the workbook. Check **Selection Status**, **Selection Reason**, and **Contact Status** for the underlying decisions.
 
-Add a country, city or town, or custom subscriber bounds to a keyword row to narrow or broaden that search. Leads show the target area, match evidence category, and priority. Green rows have a verified public contact and a draft, blue rows are qualified and need more work, and amber rows need review. [Location and priority rules](docs/location-and-outreach.md)
+**Email source.** In the **Outreach email** cell, green marks an address found by ChannelScout and yellow marks a manually entered address. A valid manually entered address is read on the next drafting run. ChannelScout uses channel evidence to personalize the message when available and can use a short template for manual contacts when a grounded draft is unavailable.
+
+**Archive a lead.** In **Lead action**, choose **Archive — No email**, **Archive — No reply**, or **Archive — Other**. The next Sheets sync hides it from the default Leads view and saves the reason in PostgreSQL. The channel ID and outreach history are retained to prevent the same channel from returning as a new lead. Archived leads are skipped for drafting and sending. To restore one, show archive values using the column filter, select **Active**, then hide the archive values again. Any future send needs a fresh draft and approval. Use **Lead action** to archive and keep the sheet row intact.
+
+### Keyword fields
+
+| Field | Accepted values and behavior |
+| --- | --- |
+| **Niche** and **Keyword** | Use a group such as `Gaming` and a phrase such as `indie game reviews`. |
+| **Enabled** | `TRUE` or `Yes` runs the row. `FALSE`, `No`, or blank skips it. |
+| **Search Mode** | **Channel** searches for channels directly and is the default. **Video** searches videos and collects their creator channels. |
+| **Target Format** | Optional preference such as `Podcast`, `Interview`, or `Tutorial`. It is recorded for review. |
+| **Country** and **City / Town** | Leave both blank for no target area. Enter a country name or code for a nationwide search. Add a city or town for local targeting. |
+| **Location Policy** | **Review uncertain** is the default and sends ambiguous matches to review. **Confirmed only** excludes them. |
+| **Min Subscribers** and **Max Subscribers** | Blank uses 1,000 through 1,000,000 inclusive. Enter whole numbers to override either bound. |
+| **Excluded Countries** | Blank uses `BD, IN, PK` with an exception for the explicitly targeted country. Enter a comma-separated custom list or `None` to clear the default exclusions. |
+
+See the location guide for examples and how the job evaluates the creator’s stated location. [Location and outreach guide](docs/location-and-outreach.md)
+
+<a name="scout-workflow"></a>
+<h2 align="center">How the workflow runs</h2>
+
+```mermaid
+flowchart LR
+    K["Sheets: Settings and Keywords"] --> D["LangGraph: discovery"]
+    Y["YouTube Data API"] --> D
+    D --> P[("PostgreSQL")]
+    P --> W["LangGraph: contact lookup and drafting"]
+    W <--> M["Groq or local Ollama"]
+    W --> P
+    P --> L["Sheets sync: Leads and Run Log"]
+    L --> R["Human review in Sheets"]
+    R --> A["Protected Approvals tab"]
+    A --> S["Scheduled sender"]
+    P <--> S
+    S --> G["Gmail API"]
+    L -->|Manual email and archive inputs| W
+```
+
+1. **Discover and qualify.** The discovery job reads enabled keyword rows and uses YouTube metadata to apply subscriber, geography, and optional activity rules. It stores one record per YouTube channel ID and retains separate keyword matches. The optional 90-day activity rule starts disabled.
+2. **Find contact evidence.** ChannelScout checks public channel descriptions. For qualifying channels it can also look for a consistent business address across recent video descriptions, or check configured creator-owned contact sites. It keeps the source URL and leaves ambiguous or missing addresses for review.
+3. **Draft and validate.** The model gets a system prompt, the editing offer, and short channel-specific evidence. It writes the subject and body or abstains. Python validates the structured output and references. Search, qualification, and sending use application rules.
+4. **Review and send.** The owner approves the exact recipient, subject, and body on the protected `Approvals` tab using the draft ID, review token, and recipient eligibility evidence. A changed recipient or draft version needs fresh approval. With live sending enabled, eligible drafts can send during the **10:00–11:00 p.m. Pakistan time** window. A publicly listed address provides contact evidence. Sending additionally requires eligibility for the planned outreach.
+5. **Record the outcome.** The sender uses PostgreSQL to prevent duplicate first-touch submissions by channel or recipient. **Sent** means Gmail accepted the message. The next sync displays the recorded send time when available. Uncertain submissions go to **Needs Review** for reconciliation.
+
+The sender defaults to paused and dry-run. The operator runbook covers protected approvals, Gmail OAuth, caps, suppression, and recovery. [Approval and sending instructions](docs/operations.md#owner-approval-and-sending)
 
 <a name="scout-quick-start"></a>
 <h2 align="center">Quick start</h2>
 
-You’ll need **Python 3.12+**, PostgreSQL, a YouTube Data API key, and a Google Sheet shared with a Sheets service account. For drafting, choose a Groq API key or a local Ollama model.
+| Dependency | Purpose |
+| --- | --- |
+| Python 3.12+ and PostgreSQL | Run the CLI jobs and store persistent lead, draft, and delivery state. PostgreSQL can run locally or on Supabase. |
+| YouTube Data API v3 | Discover public channels and videos using an API key. |
+| Google Sheets API | Read inputs and sync results using a service account with Editor access to the workbook. |
+| Groq or Ollama | Generate drafts. The template uses Groq with `openai/gpt-oss-20b`. Ollama can run on the job host as the primary model or an optional fallback for Groq. |
+| Gmail API | Required for live sending. Authorize the sending mailbox separately using send-only OAuth. |
 
-From the repo root in PowerShell:
+Run from the repo root in PowerShell.
 
 ```powershell
 python -m venv .venv
-$python = '.\.venv\Scripts\python.exe'
-& $python -m pip install -e '.[test]'
+$scoutPython = '.\.venv\Scripts\python.exe'
+& $scoutPython -m pip install -e '.[test]'
 if (-not (Test-Path -LiteralPath '.env')) { Copy-Item '.env.example' '.env' }
 ```
 
-Use [the environment template](.env.example) to configure the database, YouTube, Sheets, and your model. Set `CHANNELSCOUT_OFFER` to what you’re offering creators and the next step you want the draft to ask for. Keep secrets in your ignored `.env`. The [operator runbook](docs/operations.md) walks through the database migration, restricted login, and service-account setup.
+Use the [environment template](.env.example) to fill in your local `.env`. Keep credentials in the ignored `.env` or your deployment’s secret settings. Apply the migrations with a maintenance login and use a restricted PostgreSQL login for job execution. Share the workbook with the Sheets service account and follow the setup steps in the runbook. [Operator runbook](docs/operations.md#local-setup)
 
-Once those are ready, run one manual cycle:
+Once the database and credentials are configured, run this discovery-to-draft check.
 
 ```powershell
-& $python -m channel_scout.cli doctor
-& $python -m channel_scout.cli setup-sheets
-& $python -m channel_scout.cli discover
-& $python -m channel_scout.cli draft
-& $python -m channel_scout.cli sync-sheets
+& $scoutPython -m channel_scout.cli doctor
+& $scoutPython -m channel_scout.cli setup-sheets
+& $scoutPython -m channel_scout.cli discover
+& $scoutPython -m channel_scout.cli sync-sheets
+& $scoutPython -m channel_scout.cli draft
+& $scoutPython -m channel_scout.cli sync-sheets
 ```
 
-On Windows, discovery, drafting, and Sheet sync run every 20 minutes while the PC is available and the user is signed in. Rolling discovery searches one due keyword on most runs and two on selected runs. Approved outreach sends from 10 to 11 p.m. Pakistan time. [Scheduling and cloud deployment](docs/operations.md#scheduling)
+`setup-sheets` prepares the base headers, Settings, and priority colors. For an existing review workbook, the inline workflow uses the **Outreach email** and **Lead action** columns on `Leads`. The owner sets up the approval menu from [the included Apps Script](scripts/prepare_approvals.gs). [Approval dropdown setup](docs/operations.md#install-the-approval-dropdown)
 
-<a name="scout-approval-and-sending"></a>
-<h2 align="center">Approval and sending</h2>
+<a name="scout-deployment"></a>
+<h2 align="center">Scheduling and deployment</h2>
 
-- In the protected `Approvals` tab, approve the exact recipient, subject, and body using the draft ID and review token. An edit creates a new draft version that needs fresh approval.
-- Gmail sending uses a dedicated command and starts **paused** in **dry-run** mode. Live sending requires Gmail OAuth, explicit live configuration, a current approval, and recipient eligibility.
-- The sender records submission attempts in PostgreSQL to prevent duplicates. An uncertain Gmail response goes to **Needs Review** for manual reconciliation.
+- **Preparation runs every 20 minutes.** The sequence is `discover --rolling`, `draft`, then `sync-sheets`. Rolling discovery checks one due keyword on most runs and two at selected times. The number of new leads depends on quota, keyword matches, filters, and already-known channels.
+- **Sender checks run during the nightly window.** `send-approved --scheduled` checks every five minutes from **10:00 to 10:55 p.m. Pakistan time** in the documented schedule, within the 10:00–11:00 p.m. window enforced in code. Approval queues an eligible draft for that window.
+- **Cloud setup uses two scheduled jobs.** The preparation job and sender can run on Render Cron Jobs, Cloud Run Jobs with Cloud Scheduler, or Railway, with PostgreSQL on Supabase. Google Sheets is the operator interface. The jobs use the Python CLI and require no web server. Windows Task Scheduler is also available when the PC is on and signed in. [Deployment and job schedules](docs/operations.md#cloud-deployment-for-the-nightly-schedule)
 
-[Owner approval and recovery instructions](docs/operations.md#owner-approval-and-sending)
-
-<h2 align="center">Repository layout</h2>
+<h2 align="center">Project layout and verification</h2>
 
 | Path | What’s there |
 | --- | --- |
-| [`assets/branding/`](assets/branding/) | Original mascot PNG for the README or a future interface |
-| [`src/channel_scout/`](src/channel_scout/) | CLI, LangGraph workflows, integrations, and approval checks |
-| [`migrations/`](migrations/) | Versioned PostgreSQL schema |
-| [`scripts/`](scripts/) | Credential setup, Windows scheduling, and model evaluation |
+| [`src/channel_scout/`](src/channel_scout/) | CLI, LangGraph workflows, API clients, Sheets sync, and delivery rules |
+| [`migrations/`](migrations/) | PostgreSQL schema and versioned updates, including lead archiving |
+| [`scripts/`](scripts/) | Credential setup, Windows scheduling, approval menu, and model evaluation |
 | [`tests/`](tests/) and [`evals/`](evals/) | Regression tests and synthetic drafting cases |
-| [`docs/`](docs/) | Setup, architecture, and operating guides |
+| [`assets/branding/`](assets/branding/) | ChannelScout mascot artwork |
+| [`docs/`](docs/) | Operations, location rules, and architecture |
 
-<h2 align="center">Tests and evaluations</h2>
-
-Run `python -m pytest -q` in the virtual environment. PostgreSQL integration tests use disposable schemas and can be enabled with `CHANNELSCOUT_TEST_POSTGRES=1`. The optional `scripts/evaluate.py` command calls the configured model with synthetic inputs to check structured output, abstention, and latency. [Test and evaluation instructions](docs/operations.md#test-and-evaluate)
+Run `python -m pytest -q` in the virtual environment. Set `CHANNELSCOUT_TEST_POSTGRES=1` with a disposable test database login to include PostgreSQL integration tests. The model evaluation script calls the configured model using synthetic channel facts and measures output validation, abstention, and latency. [Test and evaluation instructions](docs/operations.md#test-and-evaluate)
 
 <a name="scout-project-docs"></a>
 <h2 align="center">Project docs</h2>
 
-- [Operator runbook](docs/operations.md) for credentials, local setup, scheduling, and recovery.
-- [Location targeting and outreach review](docs/location-and-outreach.md) for search criteria, lead colors, and Excel export.
-- [Production architecture](docs/production-architecture.md) for workflows, guardrails, fallbacks, and release gates.
-- [Implementation plan](docs/implementation-plan.md) for project structure and database design.
+- [Operator runbook](docs/operations.md) for setup, credentials, scheduling, approval, and recovery.
+- [Location targeting and outreach review](docs/location-and-outreach.md) for filter behavior, location evidence, and the optional Excel-compatible CSV export.
+- [Production architecture plan](docs/production-architecture.md) for design rationale, guardrails, and release gates.
+- [Implementation plan](docs/implementation-plan.md) for the original project and database design.
