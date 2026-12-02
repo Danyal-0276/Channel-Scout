@@ -30,7 +30,7 @@ function New-ChannelScoutTrigger($job) {
     $now = Get-Date
     if ($job.Command -eq 'send-approved') {
         $karachi = [TimeZoneInfo]::FindSystemTimeZoneById('Pakistan Standard Time')
-        $night = [DateTime]::SpecifyKind([TimeZoneInfo]::ConvertTime($now, $karachi).Date.AddHours(22), 'Unspecified')
+        $night = [DateTime]::SpecifyKind([TimeZoneInfo]::ConvertTime($now, $karachi).Date.AddHours(1), 'Unspecified')
         $windowsNight = [TimeZoneInfo]::ConvertTime($night, $karachi, [TimeZoneInfo]::Local)
         foreach ($minute in (0..11)) {
             New-ScheduledTaskTrigger -Daily -At ($windowsNight.AddMinutes($minute * 5))

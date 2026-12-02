@@ -305,7 +305,70 @@ def test_full_workflow_requires_matching_approval_and_keeps_uncertainty(postgres
     sync_sheets(db, sheet, 10, {})
     assert len(requests) == 1
     assert requests[0][0]["subject"] == original_subject
-    assert sheet.tabs["Leads"][1][17] == "Needs Review"
+    assert sheet.tabs["Leads"][1][17].startswith("Needs Review")
+
+
+def prepare_approved_leads(db, count):
+    keyword = {"id": "keyword", "niche": "Business", "query": "Podcast", "mode": "channel", "target_format": ""}
+    db.keywords([keyword])
+    channels = ["UC" + char * 22 for char in "ABC"[:count]]
+    db.ingest(keyword, [lead(channel) for channel in channels])
+    for number, channel in enumerate(channels):
+        add_draft(db, channel, f"test{number}@example.com", str(number))
+    sheet = SheetFixture()
+    sync_sheets(db, sheet, 10, {})
+    sheet.approvals = [[displayed["Draft ID"], displayed["Review Token"], "Approve", "Synthetic opt-in"]
+                       for row in sheet.tabs["Leads"][1:] if (displayed := dict(zip(LEAD_HEADERS, row)))]
+    db.enable_sender(True)
+    return sheet
+
+
+@pytest.mark.postgres
+def test_sender_queues_remaining_approvals_after_run_cap_and_daily_cap(postgres):
+    db, _ = postgres
+    sheet = prepare_approved_leads(db, 3)
+    calls = []
+    gmail = SimpleNamespace(token=SimpleNamespace(headers=lambda: {}), submit=lambda *args: calls.append(args) or "accepted")
+    first = {}
+    run_sender(db, sheet, gmail, True, 2, 7, first, run_cap=1)
+    assert first["accepted"] == 1 and first["next_check"] == 2
+    sync_sheets(db, sheet, 10, {})
+    assert sum("next scheduled check" in row[17] for row in sheet.tabs["Leads"][1:]) == 2
+    second = {}
+    run_sender(db, sheet, gmail, True, 2, 7, second, run_cap=1)
+    assert second["accepted"] == 1 and second["daily_cap"] == 1
+    run_sender(db, sheet, gmail, True, 2, 7, {}, run_cap=1)
+    assert len(calls) == 2
+    sync_sheets(db, sheet, 10, {})
+    assert any("nightly limit reached" in row[17] for row in sheet.tabs["Leads"][1:])
+
+
+@pytest.mark.postgres
+def test_explicit_gmail_throttle_retries_in_a_later_night(postgres):
+    db, _ = postgres
+    sheet = prepare_approved_leads(db, 1)
+    calls = []
+    def submit(draft, message_id, headers):
+        calls.append(message_id)
+        if len(calls) == 1:
+            raise ApiError("gmail", "rate_limited", True, 300, 429)
+        return "accepted"
+
+    gmail = SimpleNamespace(token=SimpleNamespace(headers=lambda: {}), submit=submit)
+    report = {}
+    run_sender(db, sheet, gmail, True, 25, 7, report, run_cap=5)
+    assert report["retry_queued"] == 1
+    sync_sheets(db, sheet, 10, {})
+    assert sheet.tabs["Leads"][1][17] == "Retry queued — Gmail rate limit"
+    run_sender(db, sheet, gmail, True, 25, 7, {}, run_cap=5)
+    assert len(calls) == 1
+
+    db.execute("UPDATE send_attempts SET claimed_at=now()-interval '1 day',retry_at=now()-interval '1 second'")
+    run_sender(db, sheet, gmail, True, 25, 7, {}, run_cap=5)
+    run_sender(db, sheet, gmail, True, 25, 7, {}, run_cap=5)
+    assert len(calls) == 2 and calls[0] == calls[1]
+    row = db.execute("SELECT status,attempt_count FROM send_attempts").fetchone()
+    assert row == {"status": "Gmail Accepted", "attempt_count": 2}
 
 
 @pytest.mark.postgres

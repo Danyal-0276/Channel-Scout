@@ -486,8 +486,11 @@ def test_sender_is_one_submission_or_dry_run(live, error, expected):
     database = SimpleNamespace(
         expire_claims=lambda: 0,
         import_approvals=lambda _: None,
+        approval_order=lambda approvals: list(approvals),
         eligible=lambda *args: draft,
-        claim=lambda *args: (draft, "<test@example.com>"),
+        delivery_hold=lambda cap: None,
+        store_delivery_holds=lambda updates: None,
+        claim=lambda *args: ({**draft, "attempt_count": 1}, "<test@example.com>"),
         finish_send=lambda _, status, **kwargs: attempts.append(status),
     )
 
@@ -599,7 +602,7 @@ def test_manually_entered_email_personalizes_or_falls_back(
 
 @pytest.mark.parametrize(
     "utc_hour,minute,expected",
-    [(16, 59, False), (17, 0, True), (17, 59, True), (18, 0, False)],
+    [(17, 0, False), (19, 59, False), (20, 0, True), (20, 59, True), (21, 0, False)],
 )
 def test_outreach_window_uses_pakistan_time(utc_hour, minute, expected):
     from channel_scout.outreach import outreach_window_open
@@ -610,6 +613,14 @@ def test_outreach_window_uses_pakistan_time(utc_hour, minute, expected):
         )
         is expected
     )
+
+
+def test_retry_moves_to_the_next_pakistan_night_or_later_provider_delay():
+    from channel_scout.outreach import next_retry_at
+
+    first_window = datetime(2026, 12, 1, 20, 10, tzinfo=timezone.utc)
+    assert next_retry_at(0, first_window) == datetime(2026, 12, 2, 20, 0, tzinfo=timezone.utc)
+    assert next_retry_at(25 * 3600, first_window) == datetime(2026, 12, 2, 21, 10, tzinfo=timezone.utc)
 
 
 def test_inline_email_reads_only_literal_input_as_manual():
