@@ -28,7 +28,6 @@ def parser():
         "migrate",
         "doctor",
         "setup-sheets",
-        "sync-sheets",
         "sender-pause",
         "sender-enable",
         "send-status",
@@ -47,6 +46,10 @@ def parser():
         action="store_true",
         help="Recheck current pending drafts in addition to due leads",
     )
+    draft.add_argument("--prepare-cycle", action="store_true",
+                       help="Process ready email contacts before the limited research batch")
+    sheet_sync = commands.add_parser("sync-sheets")
+    sheet_sync.add_argument("--drain", action="store_true", help="Publish additional batches within the scheduled cycle")
     export = commands.add_parser("export-outreach")
     export.add_argument("csv_path", type=Path)
     send = commands.add_parser("send-approved")
@@ -249,11 +252,18 @@ def scheduled(args, db, settings, client):
                 report,
                 refresh=args.refresh,
                 sender_name=sender_name,
+                cycle_deadline=time.monotonic() + 420 if args.prepare_cycle else None,
             )
     elif command == "sync-sheets":
         sheet_limit = settings.integer("CHANNELSCOUT_SHEET_BATCH_LIMIT", 200, 1, 500)
+        sheets = sheets_client(settings, client)
+        deadline = time.monotonic() + 120
         with db.job(command) as report:
-            sync_sheets(db, sheets_client(settings, client), sheet_limit, report)
+            while sync_sheets(db, sheets, sheet_limit, report) == sheet_limit and args.drain:
+                if time.monotonic() >= deadline:
+                    report["sheet_sync_budget_reached"] = True
+                    report["deferred"] = report.get("deferred", 0) + 1
+                    break
     else:
         dry_run = settings.flag("OUTREACH_DRY_RUN", True)
         if args.scheduled and (

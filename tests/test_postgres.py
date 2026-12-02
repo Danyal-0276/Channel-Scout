@@ -1,3 +1,4 @@
+import time
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -347,12 +348,58 @@ def test_manual_email_readies_draft_and_changed_address_blocks_approval(postgres
     report = {}
     run_sender(db, sheet, None, False, 5, 7, report)
     assert report["blocked"] == 1 and "eligible" not in report
-    assert import_manual_emails(db, sheet) == 1
+    late_sync = {}
+    sync_sheets(db, sheet, 1, late_sync)
+    assert late_sync["manual_email_edits_synced"] == 1
+    assert import_manual_emails(db, sheet) == 0
     run_drafting(db, gateway, None, "Video editing", set(), 10, {}, sender_name="Abdullah")
     latest = db.latest_draft(channel)
     assert latest["recipient"] == "changed@example.com"
     assert str(latest["id"]) != visible["Draft ID"]
 
+
+
+@pytest.mark.postgres
+def test_preparation_cycle_drafts_ready_contacts_beyond_research_limit(postgres):
+    db, _ = postgres
+    keyword = {"id": "keyword", "niche": "Business", "query": "podcast", "mode": "channel", "target_format": ""}
+    db.keywords([keyword])
+    manual_one, manual_two, public, no_contact, archived = ("UC" + char * 22 for char in "ABCDE")
+    db.ingest(keyword, [
+        lead(manual_one), lead(manual_two),
+        {**lead(public), "public_email": "public@example.com",
+         "metadata": {"title": "Synthetic channel", "subscribers": 2000,
+                      "description": "We interview independent financial planners about retirement planning.\n"
+                                     "For business inquiries: public@example.com"}},
+        lead(no_contact), lead(archived),
+    ])
+    db.set_manual_emails({
+        manual_one: "manual1@example.com", manual_two: "manual2@example.com", archived: "archived@example.com",
+    })
+    db.set_lead_actions({archived: "No reply"})
+    model = SimpleNamespace(
+        provider="fixture", model="stub",
+        draft=lambda *args, **kwargs: DraftOutput(
+            status="draft", subject="An editing sample", body="Would an editing sample help your interview series?",
+            evidence_ids=["source-1"],
+        ).model_dump_json(),
+    )
+    report = {}
+    run_drafting(db, model, None, "Video editing", set(), 1, report, cycle_deadline=time.monotonic() + 60)
+    assert report["contact_ready_in_queue"] == 3
+    assert report["manual_drafts_created"] == 2
+    assert report["public_drafts_created"] == 1
+    assert report["drafts_created"] == 3
+
+    sheet = SheetFixture()
+    sync_report = {}
+    sync_sheets(db, sheet, 10, sync_report)
+    shown = {row[0]: dict(zip(LEAD_HEADERS, row)) for row in sheet.tabs["Leads"][1:]}
+    assert sync_report["new_leads_published"] == 4
+    assert set(shown) == {manual_one, manual_two, public, no_contact}
+    assert all(shown[channel]["Outreach Status"] == "Pending Approval"
+               for channel in (manual_one, manual_two, public))
+    assert not shown[no_contact]["Draft ID"]
 
 
 @pytest.mark.postgres
