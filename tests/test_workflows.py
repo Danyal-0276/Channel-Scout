@@ -486,8 +486,11 @@ def test_sender_is_one_submission_or_dry_run(live, error, expected):
     database = SimpleNamespace(
         expire_claims=lambda: 0,
         import_approvals=lambda _: None,
+        approval_order=lambda approvals: list(approvals),
         eligible=lambda *args: draft,
-        claim=lambda *args: (draft, "<test@example.com>"),
+        delivery_hold=lambda cap: None,
+        store_delivery_holds=lambda updates: None,
+        claim=lambda *args: ({**draft, "attempt_count": 1}, "<test@example.com>"),
         finish_send=lambda _, status, **kwargs: attempts.append(status),
     )
 

@@ -239,6 +239,44 @@ def append_leads(sheets, leads, index):
     index.update((lead["id"], number) for number, lead in enumerate(leads, first))
 
 
+DELIVERY_HOLDS = {
+    "daily_cap": "Queued — nightly limit reached",
+    "next_check": "Queued — next scheduled check",
+    "window_closed": "Queued — next nightly window",
+    "gmail_backoff": "Queued — Gmail rate limit",
+    "gmail_auth": "Queued — Gmail authorization error",
+    "gmail_error": "Queued — Gmail error on previous attempt",
+    "sender_paused": "Queued — sender paused",
+    "ineligible": "Not sent — approval or lead is no longer eligible",
+    "sheet_changed": "Not sent — address or draft changed in Sheets",
+}
+
+
+def outreach_status(lead, draft_ready):
+    state = lead["send_status"]
+    reason = lead.get("send_reason")
+    if state == "Gmail Accepted":
+        return "Sent"
+    if state == "Needs Review":
+        return "Needs Review — Gmail outcome uncertain"
+    if state == "Rejected":
+        if lead.get("retry_at"):
+            if lead["attempt_count"] >= 3:
+                return "Not sent — Gmail rate limit, retries exhausted"
+            return "Retry queued — Gmail rate limit"
+        problem = {
+            "http_400": "Gmail rejected the message (400)",
+            "http_401": "Gmail authorization failed (401)",
+            "http_403": "Gmail denied permission (403)",
+            "http_404": "Gmail mailbox or resource unavailable (404)",
+            "reconciled_by_operator": "confirmed unsent by operator",
+        }.get(reason, "Gmail rejected the request")
+        return f"Not sent — {problem}"
+    if state:
+        return state
+    return DELIVERY_HOLDS.get(lead.get("delivery_hold"), "Pending Approval" if draft_ready else "")
+
+
 def lead_row(lead):
     data = lead["metadata"]
     matches = lead["matches"]
@@ -249,9 +287,7 @@ def lead_row(lead):
         and lead["contact_email"] == lead["recipient"]
     )
     draft_id = str(lead["draft_id"]) if draft_ready else ""
-    send = {"Gmail Accepted": "Sent"}.get(lead["send_status"], lead["send_status"])
-    if not send and draft_ready:
-        send = "Pending Approval"
+    send = outreach_status(lead, draft_ready)
     area_status = set()
     for match in matches:
         criteria = match.get("criteria", {})
@@ -290,7 +326,7 @@ def lead_row(lead):
         areas,
         geography or ("Any location" if matches else ""),
         lead_priority(
-            lead["selection"], lead["contact_status"], send if draft_ready else ""
+            lead["selection"], lead["contact_status"], "Pending Approval" if draft_ready and send != "Sent" else ""
         ),
     ]
 

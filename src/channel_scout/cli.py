@@ -292,6 +292,7 @@ def scheduled(args, db, settings, client):
             )
         cap = settings.integer("OUTREACH_DAILY_CAP", 5, 1, 25)
         days = settings.integer("OUTREACH_APPROVAL_DAYS", 7, 1, 30)
+        run_cap = settings.integer("OUTREACH_PER_RUN_CAP", min(5, cap), 1, cap)
         with db.job(command) as report:
             run_sender(
                 db,
@@ -302,11 +303,15 @@ def scheduled(args, db, settings, client):
                 days,
                 report,
                 window_open=outreach_window_open,
+                run_cap=run_cap,
             )
-        if live and report.get("accepted"):
+        status_changes = ("accepted", "rejected", "retry_queued", "uncertain",
+                          "stale_claims", "delivery_status_updates", "approval_holds_cleared")
+        if live and any(report.get(metric) for metric in status_changes):
             try:
                 with db.job("sync-sheets") as sync_report:
-                    sync_sheets(db, sheets, max(limit, cap), sync_report)
+                    sheet_limit = settings.integer("CHANNELSCOUT_SHEET_BATCH_LIMIT", 200, 1, 500)
+                    sync_sheets(db, sheets, sheet_limit, sync_report)
             except ApiError as error:
                 if error.code != "job_already_running":
                     raise

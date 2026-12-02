@@ -5,8 +5,9 @@ import json
 import re
 import socket
 import time
+from datetime import datetime, timezone
 from email.message import EmailMessage
-from email.utils import formatdate
+from email.utils import formatdate, parsedate_to_datetime
 from random import uniform
 from urllib.parse import quote, urlsplit
 
@@ -48,12 +49,17 @@ def parse_response(service: str, response: httpx.Response) -> dict:
     reason = (
         reasons[0].get("reason") if reasons and isinstance(reasons[0], dict) else ""
     )
+    retry_after = response.headers.get("Retry-After", "0")
     try:
-        delay = max(0, int(response.headers.get("Retry-After", 0)))
+        delay = max(0, int(retry_after))
     except ValueError:
-        delay = 0
+        try:
+            retry_date = parsedate_to_datetime(retry_after)
+            delay = max(0, (retry_date - datetime.now(timezone.utc)).total_seconds())
+        except (TypeError, ValueError, OverflowError):
+            delay = 0
     if reason in {"quotaExceeded", "dailyLimitExceeded"}:
-        raise ApiError(service, "daily_quota", status=status)
+        raise ApiError(service, "daily_quota", delay=delay, status=status)
     if status == 429 or reason in {"rateLimitExceeded", "userRateLimitExceeded"}:
         raise ApiError(service, "rate_limited", True, delay, status)
     raise ApiError(service, f"http_{status}", status >= 500, delay, status)

@@ -50,6 +50,8 @@ The scheduled discovery command uses `discover --rolling`. It rotates through du
 
 Use `scripts/register-jobs.ps1 -IncludeSending` for the sender. It checks every five minutes from 10:00 to 10:55 p.m. Pakistan time. The application also enforces that window for live sending. Drafts require valid approval and there is a daily cap of up to 25. Eligible approved drafts above the cap wait for another night while approval remains valid. Add `-UpdateSchedule` when applying the schedule to existing tasks.
 
+The sender processes one message at a time and defaults to at most five attempts per scheduled check. Use `OUTREACH_PER_RUN_CAP` to adjust that batch within the nightly cap. **Outreach Status** shows whether a draft is waiting for the next check or the nightly cap, or whether Gmail rejected the attempt. An explicit Gmail throttling response holds the queue until the next nightly window or a longer provider-specified delay. Each draft has at most three attempts across separate nights. Timeout and ambiguous responses go to **Needs Review** for reconciliation before any further attempt.
+
 `setup-sheets` adds Settings as the first tab. Edit the yellow value cells to change the sender sign-off, offer, call to action or job toggles. Individual search criteria remain on Keywords. Setting a job to No pauses that job at its next start. Existing drafts retain their review versions until a new draft is produced. Use `draft --refresh` to reconsider pending drafts when you change the outreach profile.
 
 ### Cloud deployment for the nightly schedule

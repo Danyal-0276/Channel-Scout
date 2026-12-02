@@ -370,7 +370,8 @@ class Database:
     def pending_channels(self, limit, *, export=False, sheet_ids=None):
         return self.execute(
             """SELECT c.*, d.id AS draft_id,d.subject,d.body,d.review_token,d.recipient,
-                      s.status AS send_status,
+                      s.status AS send_status, s.reason AS send_reason, s.retry_at, s.attempt_count,
+                      d.delivery_hold,
                       CASE WHEN s.reason IS DISTINCT FROM 'reconciled_by_operator' THEN s.finished_at END AS sent_at,
                       COALESCE((SELECT jsonb_agg(jsonb_build_object('niche', k.niche, 'query', k.query,
                       'mode', k.mode,'criteria', k.criteria,'location_match',m.location_match)
@@ -380,6 +381,7 @@ class Database:
                FROM channels c
                LEFT JOIN LATERAL (SELECT * FROM drafts WHERE channel_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
                LEFT JOIN LATERAL (SELECT * FROM send_attempts WHERE channel_id=c.id
+                                  AND (status<>'Rejected' OR draft_id=d.id)
                                   ORDER BY (status<>'Rejected') DESC,claimed_at DESC LIMIT 1) s ON true
                CROSS JOIN LATERAL (
                    SELECT c.id=ANY(%s::text[]) AS present,
@@ -393,7 +395,8 @@ class Database:
                   OR (%s AND c.selection='Qualified' AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
                       AND c.draft_status='Pending Approval' AND c.contact_status IN ('Verified public contact','Manual contact')
                       AND c.contact_email=d.recipient AND s.status IS NULL)
-               ORDER BY COALESCE(s.status='Gmail Accepted',false) DESC,
+               ORDER BY (s.status IS NOT NULL OR d.delivery_hold IS NOT NULL) DESC,
+                        COALESCE(s.status='Gmail Accepted',false) DESC,
                         (c.selection='Qualified' AND c.archive_reason IS NULL
                          AND c.contact_status='Manual contact') DESC,
                         (NOT sheet.present AND sheet.publishable) DESC NULLS LAST,
@@ -432,6 +435,14 @@ class Database:
                 "UPDATE approvals SET revoked_at=now() WHERE revoked_at IS NULL AND NOT (draft_id=ANY(%s))",
                 (list(approvals),),
             )
+            cleared = self.execute(
+                """WITH cleared AS (
+                       UPDATE drafts SET delivery_hold=NULL
+                       WHERE delivery_hold IS NOT NULL AND NOT (id=ANY(%s)) RETURNING channel_id
+                   )
+                   UPDATE channels SET sheet_revision=sheet_revision+1 WHERE id IN (SELECT channel_id FROM cleared)""",
+                (list(approvals),),
+            )
             for draft_id, decision in approvals.items():
                 self.execute(
                     """INSERT INTO approvals (draft_id,eligibility_evidence)
@@ -453,6 +464,41 @@ class Database:
                             (SELECT 1 FROM drafts WHERE id=%s AND review_token=%s))""",
                     (draft_id, decision["evidence"], draft_id, decision["token"]),
                 )
+        return cleared.rowcount
+
+    def approval_order(self, draft_ids):
+        return [row["draft_id"] for row in self.execute(
+            "SELECT draft_id FROM approvals WHERE draft_id=ANY(%s) ORDER BY approved_at,draft_id",
+            (list(draft_ids),),
+        )]
+
+    def delivery_hold(self, cap):
+        row = self.execute(
+            """SELECT CASE
+                 WHEN EXISTS (SELECT 1 FROM send_attempts WHERE retry_at>now()) THEN 'gmail_backoff'
+                 WHEN (SELECT count(*) FROM send_attempts
+                       WHERE (claimed_at AT TIME ZONE 'UTC')::date=(now() AT TIME ZONE 'UTC')::date)>=%s
+                   THEN 'daily_cap'
+                 WHEN paused THEN 'sender_paused'
+               END AS reason FROM sender_control WHERE singleton""",
+            (cap,),
+        ).fetchone()
+        return row["reason"]
+
+    def store_delivery_holds(self, holds):
+        if not holds:
+            return 0
+        draft_ids, reasons = zip(*holds.items(), strict=True)
+        return self.execute(
+            """WITH changed AS (
+                   UPDATE drafts d SET delivery_hold=next.reason
+                   FROM unnest(%s::uuid[],%s::text[]) AS next(id,reason)
+                   WHERE d.id=next.id AND d.delivery_hold IS DISTINCT FROM next.reason
+                   RETURNING d.channel_id
+               )
+               UPDATE channels SET sheet_revision=sheet_revision+1 WHERE id IN (SELECT channel_id FROM changed)""",
+            (list(draft_ids), list(reasons)),
+        ).rowcount
 
     def eligible(self, draft_id, days):
         return self.execute(
@@ -466,43 +512,45 @@ class Database:
                AND d.id=(SELECT latest.id FROM drafts latest WHERE latest.channel_id=c.id
                          ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)
                AND NOT EXISTS (SELECT 1 FROM suppressions WHERE normalized_recipient=d.recipient)
-               AND NOT EXISTS (SELECT 1 FROM send_attempts s WHERE s.draft_id=d.id OR
-                  (s.status<>'Rejected' AND (s.channel_id=d.channel_id OR s.normalized_recipient=d.recipient)))""",
+               AND NOT EXISTS (SELECT 1 FROM send_attempts s WHERE
+                  (s.draft_id=d.id AND (s.status<>'Rejected' OR s.retry_at IS NULL OR
+                      s.retry_at>now() OR s.attempt_count>=3 OR
+                      (s.claimed_at AT TIME ZONE 'UTC')::date >= (now() AT TIME ZONE 'UTC')::date))
+                  OR (s.status<>'Rejected' AND (s.channel_id=d.channel_id OR s.normalized_recipient=d.recipient)))""",
             (draft_id, days),
         ).fetchone()
 
     def claim(self, draft_id, days, cap):
         with self.conn.transaction():
             self.lock_transaction("delivery")
-            if self.execute(
-                "SELECT paused FROM sender_control WHERE singleton"
-            ).fetchone()["paused"]:
+            if self.delivery_hold(cap):
                 return None
             self.execute(
                 """SELECT c.id FROM channels c JOIN drafts d ON d.channel_id=c.id
                             WHERE d.id=%s FOR UPDATE OF c""",
                 (draft_id,),
             ).fetchone()
-            count = self.execute(
-                """SELECT count(*) AS count FROM send_attempts
-                   WHERE (claimed_at AT TIME ZONE 'UTC')::date=(now() AT TIME ZONE 'UTC')::date"""
-            ).fetchone()["count"]
-            if count >= cap or not (draft := self.eligible(draft_id, days)):
+            if not (draft := self.eligible(draft_id, days)):
                 return None
             message_id = f"<{draft_id}@channelscout.local>"
             claim = self.execute(
                 """INSERT INTO send_attempts (draft_id,channel_id,normalized_recipient,status,message_id)
-                   VALUES (%s,%s,%s,'Sending',%s) ON CONFLICT DO NOTHING RETURNING message_id""",
+                   VALUES (%s,%s,%s,'Sending',%s)
+                   ON CONFLICT (draft_id) DO UPDATE SET status='Sending', reason=NULL, retry_at=NULL,
+                       finished_at=NULL, claimed_at=now(), attempt_count=send_attempts.attempt_count+1
+                   WHERE send_attempts.status='Rejected' AND send_attempts.retry_at<=now()
+                     AND send_attempts.attempt_count<3
+                   RETURNING message_id,attempt_count""",
                 (draft_id, draft["channel_id"], draft["recipient"], message_id),
             ).fetchone()
-            return (draft, message_id) if claim else None
+            return ({**draft, "attempt_count": claim["attempt_count"]}, claim["message_id"]) if claim else None
 
-    def finish_send(self, draft_id, status, gmail_id=None, reason=None):
+    def finish_send(self, draft_id, status, gmail_id=None, reason=None, *, retry_at=None):
         with self.conn.transaction():
             row = self.execute(
-                """UPDATE send_attempts SET status=%s,gmail_id=%s,reason=%s,finished_at=now()
+                """UPDATE send_attempts SET status=%s,gmail_id=%s,reason=%s,retry_at=%s,finished_at=now()
                    WHERE draft_id=%s AND status='Sending' RETURNING channel_id""",
-                (status, gmail_id, reason, draft_id),
+                (status, gmail_id, reason, retry_at, draft_id),
             ).fetchone()
             if row:
                 self.execute(
