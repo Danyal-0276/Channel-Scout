@@ -367,7 +367,7 @@ class Database:
             ).fetchall()
             self.recompute_selection([row["channel_id"] for row in aged])
 
-    def pending_channels(self, limit, *, export=False, sheet_ids=None):
+    def pending_channels(self, limit, *, export=False, sheet_ids=None, require_recent_upload=False):
         return self.execute(
             """SELECT c.*, d.id AS draft_id,d.subject,d.body,d.review_token,d.recipient,
                       s.status AS send_status, s.reason AS send_reason, s.retry_at, s.attempt_count,
@@ -388,7 +388,14 @@ class Database:
                           c.archive_reason IS NULL AND (
                               c.selection='Qualified' OR
                               (c.selection='Needs Review' AND c.contact_status='Verified public contact')
-                          ) AS publishable
+                          ) AND (NOT %s OR EXISTS (
+                              SELECT 1 FROM jsonb_array_elements_text(
+                                  COALESCE(c.metadata->'publications', '[]'::jsonb)
+                              ) AS uploads(published)
+                              WHERE CASE WHEN published ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+                                  THEN published::timestamptz BETWEEN now()-interval '90 days' AND now()
+                                  ELSE false END
+                          )) AS publishable
                ) sheet
                WHERE (NOT %s AND (sheet.present IS NULL OR sheet.present OR sheet.publishable)
                       AND (c.sheet_synced<c.sheet_revision OR (NOT sheet.present AND sheet.publishable)))
@@ -404,7 +411,7 @@ class Database:
                              WHEN c.contact_status='Verified public contact' THEN 0
                              WHEN c.selection='Qualified' THEN 1 ELSE 2 END,
                         c.sheet_synced,c.id LIMIT %s""",
-            (sheet_ids, export, export, limit),
+            (sheet_ids, require_recent_upload, export, export, limit),
         ).fetchall()
 
     def acknowledge_channels(self, leads):

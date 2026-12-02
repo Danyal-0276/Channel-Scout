@@ -111,8 +111,18 @@ def test_discovery_graph_keeps_match_source_and_honors_incomplete_upload_history
         {"keyword": {"mode": "video"}, "pages": 1}
     )
     assert result["raw_hits"] == 2
-    assert result["records"][0]["selection"] == "Needs Review"
+    assert result["records"][0]["selection"] == "Excluded"
+    assert result["records"][0]["reason"] == "upload_history_incomplete"
     assert result["records"][0]["match"] == "video-id"
+
+    for days, expected in ((90, "Qualified"), (91, "Excluded")):
+        api.uploads = lambda *_args, **_kwargs: (
+            [(NOW - timedelta(days=days)).isoformat()], False, [], []
+        )
+        result = discovery_graph(db, api, True, NOW).invoke(
+            {"keyword": {"mode": "channel"}, "pages": 1}
+        )
+        assert result["records"][0]["selection"] == expected
 
 
 def test_youtube_search_keeps_one_candidate_per_channel():

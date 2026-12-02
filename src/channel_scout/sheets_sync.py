@@ -25,6 +25,14 @@ INLINE_EMAIL_FORMULA = (
     f'=IFERROR(IF(INDEX($BM$5:$CR,{_VIEW_ROW},23)="Verified public contact",'
     f'INDEX($BM$5:$CR,{_VIEW_ROW},10),""),"")'
 )
+_OUTREACH_STATE = f"INDEX($BM$5:$CR,{_VIEW_ROW},26)"
+_BOUND_EMAIL = f"INDEX($BM$5:$CR,{_VIEW_ROW},10)"
+INLINE_OUTREACH_STATUS_FORMULA = (
+    f'=IFERROR(LET(state,{_OUTREACH_STATE},'
+    f'IF(AND(state="Pending Approval",INDEX($AL:$AL,ROW())="Approved",'
+    f'LOWER(TRIM(INDEX($AK:$AK,ROW())))=LOWER({_BOUND_EMAIL})),'
+    '"Approved - queued",IF(ISBLANK(state),"",state))),"")'
+)
 
 
 def legacy_email_rows(sheets):
@@ -95,6 +103,8 @@ def inline_lead_row(
             )
         elif column == 11 and approval is not None:
             value = approval
+        elif column == 26 and approval is not None:
+            value = formula(INLINE_OUTREACH_STATUS_FORMULA)
         else:
             source_column = 11 if column == 7 and approval is not None else column
             result = f"INDEX($BM$5:$CR,{_VIEW_ROW},{source_column})"
@@ -360,7 +370,7 @@ def refresh_lead_action_filter(sheets):
     sheets.batch_update([{"setBasicFilter": {"filter": current}}])
 
 
-def sync_sheets(db, sheets, limit, report):
+def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False):
     db.expire_metadata()
     leads = sheets.rows(f"'Leads'!A1:{LEAD_LAST}1")
     runs = sheets.rows("'Run Log'!A1:M1")
@@ -378,7 +388,9 @@ def sync_sheets(db, sheets, limit, report):
         and email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER
         and sheets.rows("'Leads'!AL4") == [[INLINE_APPROVAL_HEADER]]
     )
-    pending = db.pending_channels(limit, sheet_ids=list(lead_index))
+    pending = db.pending_channels(
+        limit, sheet_ids=list(lead_index), require_recent_upload=require_recent_upload,
+    )
     new_leads = [lead for lead in pending if lead["id"] not in lead_index]
     existing = [lead for lead in pending if lead["id"] in lead_index]
     append_leads(sheets, new_leads, lead_index)

@@ -222,7 +222,7 @@ def scheduled(args, db, settings, client):
                 db,
                 sheets,
                 youtube,
-                settings.flag("ENABLE_ACTIVITY_CLASSIFICATION"),
+                True,
                 limit,
                 report,
                 rolling=args.rolling,
@@ -259,7 +259,7 @@ def scheduled(args, db, settings, client):
         sheets = sheets_client(settings, client)
         deadline = time.monotonic() + 120
         with db.job(command) as report:
-            while sync_sheets(db, sheets, sheet_limit, report) == sheet_limit and args.drain:
+            while sync_sheets(db, sheets, sheet_limit, report, require_recent_upload=True) == sheet_limit and args.drain:
                 if time.monotonic() >= deadline:
                     report["sheet_sync_budget_reached"] = True
                     report["deferred"] = report.get("deferred", 0) + 1
@@ -311,7 +311,7 @@ def scheduled(args, db, settings, client):
             try:
                 with db.job("sync-sheets") as sync_report:
                     sheet_limit = settings.integer("CHANNELSCOUT_SHEET_BATCH_LIMIT", 200, 1, 500)
-                    sync_sheets(db, sheets, sheet_limit, sync_report)
+                    sync_sheets(db, sheets, sheet_limit, sync_report, require_recent_upload=True)
             except ApiError as error:
                 if error.code != "job_already_running":
                     raise

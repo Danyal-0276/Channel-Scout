@@ -30,7 +30,7 @@ The database provisioning helper is one-time and limited to a local `channel_sco
 
 The same command installs the optional country, city or town, subscriber range, and location policy fields and the lead priority colors. See [location targeting and outreach review](location-and-outreach.md). Use `draft --refresh` to recheck current pending drafts after updating messaging guidance.
 
-The 90-day activity calculation is disabled by default while YouTube policy treatment and which formats count are confirmed. The Recent Activity column displays available source publication dates in that mode. Content and upload formats remain `Unknown` when the available evidence does not support a label. `CHANNELSCOUT_CONTACT_DOMAINS` accepts a comma-separated list of verified creator-owned HTTPS hostnames for optional off-site contact enrichment. The YouTube description route runs without this list.
+Discovery requires at least one public upload in the last 90 days, including Shorts and long-form uploads. The Recent Activity column shows source publication dates. Content and upload formats remain `Unknown` when the available evidence does not support a label. `CHANNELSCOUT_CONTACT_DOMAINS` accepts a comma-separated list of verified creator-owned HTTPS hostnames for optional off-site contact enrichment. The YouTube description route runs without this list.
 
 To enter reviewed format labels, run `label-format <channel-id> --content 'Podcast, Interview' --upload 'Live replay' --evidence 'Creator-provided format confirmation'` through the CLI. The next sync projects both labels separately.
 

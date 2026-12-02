@@ -77,7 +77,7 @@ flowchart LR
     L -->|Manual email and archive inputs| W
 ```
 
-1. **Discover and qualify.** The discovery job reads enabled keyword rows and uses YouTube metadata to apply subscriber, geography, and optional activity rules. It stores one record per YouTube channel ID and retains separate keyword matches. The optional 90-day activity rule starts disabled.
+1. **Discover and qualify.** The discovery job reads enabled keyword rows and uses YouTube metadata to apply subscriber, geography, and activity rules. It stores one record per YouTube channel ID and retains separate keyword matches. New leads require at least one public upload in the previous 90 days. Shorts and long-form uploads both count.
 2. **Find contact evidence.** ChannelScout checks public channel descriptions. For qualifying channels it can also look for a consistent business address across recent video descriptions, or check configured creator-owned contact sites. It keeps the source URL and leaves ambiguous or missing addresses for review.
 3. **Draft and validate.** The model gets a system prompt, the editing offer, and short channel-specific evidence. It writes the subject and body or abstains. Python validates the structured output and references. Search, qualification, and sending use application rules.
 4. **Review and send.** The owner reviews the recipient, subject, and body, then selects **Approved** beside **Outreach email** in the Leads review layout. The approval is tied to that draft version. A changed recipient or draft version needs fresh approval. With live sending enabled, eligible drafts can send during the **1:00–2:00 a.m. Pakistan time** window. A publicly listed address provides contact evidence. Sending additionally requires eligibility for the planned outreach.

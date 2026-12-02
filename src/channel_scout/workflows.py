@@ -14,7 +14,7 @@ from .domain import (
     URL,
     business_emails,
     classify,
-    classify_activity,
+    as_time,
     fingerprint,
     location_result,
     parse_keywords,
@@ -110,15 +110,13 @@ def discovery_graph(db, youtube, activity_enabled, now):
                 .get("relatedPlaylists", {})
                 .get("uploads")
             )
-            activity = "Unknown"
+            complete = False
             publishes, upload_titles, upload_ids = [], [], []
-            if selection == "Qualified" and playlist:
+            if playlist and (selection == "Qualified" or (activity_enabled and selection != "Excluded")):
                 try:
                     publishes, complete, upload_titles, upload_ids = youtube.uploads(
                         playlist, page_limit=3 if activity_enabled else 1
                     )
-                    if activity_enabled:
-                        activity = classify_activity(publishes, complete, now)
                 except ApiError as error:
                     if error.code in {
                         "daily_quota",
@@ -127,18 +125,28 @@ def discovery_graph(db, youtube, activity_enabled, now):
                         raise
                 except ValueError:
                     publishes = []
-            if selection == "Qualified" and activity_enabled:
-                selection, reason = classify(
-                    subscribers, False, country, activity, True, criteria
-                )
-                if selection == "Qualified" and location_reason:
-                    reason = location_reason
+            if selection != "Excluded" and activity_enabled:
+                dated_uploads = []
+                for published in publishes:
+                    try:
+                        stamp = as_time(published)
+                    except ValueError:
+                        complete = False
+                        continue
+                    if stamp.tzinfo is None:
+                        complete = False
+                    elif stamp <= now:
+                        dated_uploads.append((stamp, published))
+                dated_uploads.sort(reverse=True)
+                publishes = [published for _, published in dated_uploads]
+                if not dated_uploads or dated_uploads[0][0] < now - timedelta(days=90):
+                    selection = "Excluded"
+                    reason = "no_recent_uploads" if complete else "upload_history_incomplete"
             details = {
                 "title": text(snippet.get("title"), 150),
                 "description": description,
                 "country": country,
                 "subscribers": subscribers,
-                "activity": activity if activity_enabled else "",
                 "publications": publishes[:4],
                 "recent_upload_titles": upload_titles,
                 "content_format": "Unknown",
