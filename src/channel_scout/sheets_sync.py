@@ -312,7 +312,8 @@ def lead_row(lead):
         lead["id"],
         data.get("title", ""),
         f"https://www.youtube.com/channel/{lead['id']}" if data else "",
-        ", ".join(sorted({match["niche"] for match in matches})),
+        ", ".join(sorted({match["niche"] for match in matches if match["niche"].strip()}))
+        or lead.get("last_matched_niche") or "Uncategorized",
         ", ".join(sorted({match["query"] for match in matches})),
         ", ".join(sorted({match["mode"].title() + " search" for match in matches})),
         lead["reviewed_content_format"] or data.get("content_format", ""),

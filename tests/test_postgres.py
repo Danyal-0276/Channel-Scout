@@ -260,6 +260,11 @@ def test_each_area_has_an_independent_match_and_disabling_a_row_recomputes_prior
     entries = db.pending_channels(10)
     assert entries[0]["selection"] == "Excluded"
     assert [match["criteria"]["city"] for match in entries[0]["matches"]] == ["Seattle"]
+    db.keywords([])
+    historical = db.pending_channels(10)[0]
+    assert historical["selection"] == "Excluded"
+    assert historical["matches"] == []
+    assert lead_row(historical)[3] == toronto["niche"]
 
 
 @pytest.mark.postgres

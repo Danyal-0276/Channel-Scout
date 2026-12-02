@@ -377,7 +377,10 @@ class Database:
                       'mode', k.mode,'criteria', k.criteria,'location_match',m.location_match)
                       ORDER BY k.niche,k.query,k.mode) FROM channel_matches m
                       JOIN keywords k ON k.id=m.keyword_id WHERE m.channel_id=c.id
-                      AND k.enabled AND m.matched_at>now()-interval '29 days'),'[]'::jsonb) AS matches
+                      AND k.enabled AND m.matched_at>now()-interval '29 days'),'[]'::jsonb) AS matches,
+                      (SELECT k.niche FROM channel_matches m JOIN keywords k ON k.id=m.keyword_id
+                       WHERE m.channel_id=c.id AND btrim(k.niche)<>''
+                       ORDER BY m.matched_at DESC,m.keyword_id LIMIT 1) AS last_matched_niche
                FROM channels c
                LEFT JOIN LATERAL (SELECT * FROM drafts WHERE channel_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
                LEFT JOIN LATERAL (SELECT * FROM send_attempts WHERE channel_id=c.id
