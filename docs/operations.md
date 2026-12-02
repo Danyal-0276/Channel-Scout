@@ -54,11 +54,17 @@ Use `scripts/register-jobs.ps1 -IncludeSending` for the sender. It checks every 
 
 Keep the existing Supabase database and Google Sheet. Deploy two jobs. The preparation job runs `python -m channel_scout.cli discover --rolling`, `python -m channel_scout.cli draft`, and `python -m channel_scout.cli sync-sheets` in order. Attempt drafting and sync after a recoverable discovery error, and return a failure status if any command fails. The sender runs `python -m channel_scout.cli send-approved --scheduled`.
 
-- **Render.** Create two Cron Job services linked to the repo. Install with `pip install .`. Use `*/20 * * * *` for preparation and `*/5 17 * * *` for sending. Render cron uses UTC. The minimum is $1 per cron service per month. [Render Cron Jobs](https://render.com/docs/cronjobs)
+- **Render.** Deploy [the Blueprint](../render.yaml) in the client-owned workspace. Use a separate workspace for personal projects. It defines two Singapore cron jobs using the smallest compute plan. Preparation runs every 20 minutes. Sending checks every five minutes during 10:00–11:00 p.m. Pakistan time. [Render Cron Jobs](https://render.com/docs/cronjobs)
 - **Cloud Run.** Build one Python container and deploy it as two Cloud Run Jobs. Use Cloud Scheduler in `Asia/Karachi` with `*/20 * * * *` and `*/5 22 * * *`. Cloud Run Jobs bill for at least one minute per execution. Measure real runtimes against the free allowance. [Cloud Run pricing](https://cloud.google.com/run/pricing) · [Cloud Scheduler pricing](https://cloud.google.com/scheduler/pricing)
 - **Railway.** Deploy two cron services from the same source with the UTC schedules listed for Render. Built-in cron starts on Hobby. [Railway plans](https://docs.railway.com/pricing/free-plan)
 
 Store the provider credentials and the Supabase session-pooler login as host secrets. Use `POSTGRES_SSLMODE=verify-full` and put the Supabase CA certificate at the path in `POSTGRES_SSLROOTCERT`. Test the cloud connection with `doctor` and the approval pipeline with `send-approved` in dry-run mode. Turn off the matching Windows tasks before enabling cloud schedules and live sending. Check the cloud job logs and the Sheet's Run Log.
+
+### Render cutover
+
+1. Supply each job's environment variables in Render. Keep migration credentials on the maintenance machine and Gmail OAuth credentials on the sender only. Add the verified Supabase CA as the `supabase-root.crt` secret file for both jobs.
+2. Start with `CHANNELSCOUT_RENDER_ACTIVE=false` and `OUTREACH_DRY_RUN=true`. Trigger both jobs and confirm their preflight logs. Preflight checks the live workbook and database, plus Gmail OAuth on the sender.
+3. Disable the ChannelScout Windows scheduled tasks before setting `CHANNELSCOUT_RENDER_ACTIVE=true` on Render. Verify preparation publishes results to Sheets. Change the sender's `OUTREACH_DRY_RUN` to `false` when ready for approved delivery. Test the sender with a recipient who requested the test, then verify the nightly schedule and recorded result.
 
 ### Install the approval dropdown for legacy workbooks
 
