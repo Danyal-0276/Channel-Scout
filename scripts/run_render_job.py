@@ -53,8 +53,8 @@ def main():
             return run_cli(["send-approved", "--scheduled"])
         results = [
             run_cli(["discover", "--rolling"]),
-            run_cli(["draft"]),
-            run_cli(["sync-sheets"]),
+            run_cli(["draft", "--prepare-cycle"]),
+            run_cli(["sync-sheets", "--drain"]),
         ]
         return int(any(results))
     except (ApiError, ConfigError) as error:

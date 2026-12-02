@@ -278,17 +278,19 @@ class Database:
             )
         }
 
-    def drafting_queue(self, limit, refresh=False):
+    def drafting_queue(self, limit, refresh=False, *, contact_ready=None):
         return self.execute(
             """SELECT * FROM channels WHERE selection='Qualified' AND archive_reason IS NULL
                AND metadata_at>now()-interval '29 days'
                AND (draft_due<=now() OR (%s AND draft_status='Pending Approval'))
                AND contact_status<>'Invalid manual email'
+               AND (%s::boolean IS NULL OR
+                    (contact_status IN ('Manual contact','Verified public contact'))=%s)
                ORDER BY (contact_status='Manual contact' AND draft_status<>'Pending Approval') DESC,
                         (contact_status='Manual contact') DESC,
                         (contact_status='Verified public contact') DESC,
                         (draft_status='Pending Approval' AND %s) DESC,draft_due,id LIMIT %s""",
-            (refresh, refresh, limit),
+            (refresh, contact_ready, contact_ready, refresh, limit),
         ).fetchall()
 
     def save_draft(

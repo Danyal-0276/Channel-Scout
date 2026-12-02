@@ -179,6 +179,10 @@ def import_manual_emails(db, sheets):
     if rows is None:
         return 0
     import_lead_actions(db, rows, index)
+    return apply_manual_email_inputs(db, rows, index)
+
+
+def apply_manual_email_inputs(db, rows, index):
     return db.set_manual_emails(
         {
             channel: manual_email_value(rows[number - 4])
@@ -328,7 +332,11 @@ def sync_sheets(db, sheets, limit, report):
         raise ApiError("sheets", "run_setup_sheets_or_repair_headers")
     lead_index = row_index(sheets.rows(f"'Leads'!A2:{LEAD_LAST}"))
     email_rows, email_index = manual_email_rows(sheets)
-    report["lead_actions_synced"] = import_lead_actions(db, email_rows, email_index)
+    report["lead_actions_synced"] = report.get("lead_actions_synced", 0) + import_lead_actions(db, email_rows, email_index)
+    if email_rows is not None:
+        report["manual_email_edits_synced"] = report.get("manual_email_edits_synced", 0) + apply_manual_email_inputs(
+            db, email_rows, email_index
+        )
     inline_approval = (
         email_rows
         and email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER
@@ -447,9 +455,9 @@ def sync_sheets(db, sheets, limit, report):
             if sheets.rows(address):
                 raise ApiError("sheets", "manual_email_rows_moved")
             sheets.put(address, missing)
-    report["leads_synced"] = len(new_leads) + len(existing)
-    report["new_leads_published"] = len(new_leads)
-    report["existing_leads_updated"] = len(existing)
+    for name, count in (("leads_synced", len(pending)), ("new_leads_published", len(new_leads)),
+                        ("existing_leads_updated", len(existing))):
+        report[name] = report.get(name, 0) + count
     db.acknowledge_channels(pending)
     run_index = row_index(sheets.rows("'Run Log'!A2:M"))
     for run in db.pending_runs(limit):
@@ -477,3 +485,4 @@ def sync_sheets(db, sheets, limit, report):
         upsert_row(sheets, "Run Log", "M", run_index, row)
         db.execute("UPDATE job_runs SET sheet_synced=true WHERE id=%s", (run["id"],))
         report["runs_synced"] = report.get("runs_synced", 0) + 1
+    return len(pending)

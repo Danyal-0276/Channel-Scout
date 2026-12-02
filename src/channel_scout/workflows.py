@@ -1,5 +1,6 @@
 import json
 import re
+import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import TypedDict
@@ -621,6 +622,7 @@ def run_drafting(
     refresh=False,
     *,
     sender_name="",
+    cycle_deadline=None,
 ):
     graph = drafting_graph(
         db,
@@ -631,9 +633,27 @@ def run_drafting(
         datetime.now(timezone.utc),
         sender_name=sender_name,
     )
-    for lead in db.drafting_queue(limit, refresh):
+    if cycle_deadline is None:
+        leads = db.drafting_queue(limit, refresh)
+    else:
+        ready = db.drafting_queue(None, refresh, contact_ready=True)
+        leads = ready + db.drafting_queue(limit, refresh, contact_ready=False)
+        report["contact_ready_in_queue"] = len(ready)
+    for offset, lead in enumerate(leads):
+        if cycle_deadline is not None and time.monotonic() >= cycle_deadline:
+            report["drafts_waiting_for_next_cycle"] = len(leads) - offset
+            report["deferred"] = report.get("deferred", 0) + len(leads) - offset
+            break
         result = graph.invoke({"lead": lead})
         for name, matches in (
+            (
+                "manual_drafts_created",
+                "output" in result and result["contact_status"] == "Manual contact",
+            ),
+            (
+                "public_drafts_created",
+                "output" in result and result["contact_status"] == "Verified public contact",
+            ),
             (
                 "verified_contacts",
                 result["contact_status"] == "Verified public contact",
