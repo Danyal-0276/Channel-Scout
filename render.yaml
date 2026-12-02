@@ -1,0 +1,79 @@
+services:
+  - type: cron
+    name: channelscout-prepare
+    runtime: python
+    region: singapore
+    plan: 0.5c-512mb
+    schedule: "*/20 * * * *"
+    autoDeployTrigger: checksPass
+    buildCommand: python -m pip install .
+    startCommand: python scripts/run_render_job.py prepare
+    envVars:
+      - key: POSTGRES_SSLMODE
+        value: verify-full
+      - key: POSTGRES_SSLROOTCERT
+        value: /etc/secrets/supabase-root.crt
+      - key: POSTGRES_HOST
+        sync: false
+      - key: POSTGRES_PORT
+        sync: false
+      - key: POSTGRES_DB
+        sync: false
+      - key: POSTGRES_USER
+        sync: false
+      - key: POSTGRES_PASSWORD
+        sync: false
+      - key: GOOGLE_SHEETS_ID
+        sync: false
+      - key: GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: CHANNELSCOUT_RENDER_ACTIVE
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: CHANNELSCOUT_OFFER
+        sync: false
+  - type: cron
+    name: channelscout-send
+    runtime: python
+    region: singapore
+    plan: 0.5c-512mb
+    schedule: "*/5 17 * * *"
+    autoDeployTrigger: checksPass
+    buildCommand: python -m pip install .
+    startCommand: python scripts/run_render_job.py send
+    envVars:
+      - key: POSTGRES_SSLMODE
+        value: verify-full
+      - key: POSTGRES_SSLROOTCERT
+        value: /etc/secrets/supabase-root.crt
+      - key: POSTGRES_HOST
+        sync: false
+      - key: POSTGRES_PORT
+        sync: false
+      - key: POSTGRES_DB
+        sync: false
+      - key: POSTGRES_USER
+        sync: false
+      - key: POSTGRES_PASSWORD
+        sync: false
+      - key: GOOGLE_SHEETS_ID
+        sync: false
+      - key: GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: CHANNELSCOUT_RENDER_ACTIVE
+        sync: false
+      - key: GMAIL_SENDER_EMAIL
+        sync: false
+      - key: GMAIL_OAUTH_CLIENT_ID
+        sync: false
+      - key: GMAIL_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_OAUTH_REFRESH_TOKEN
+        sync: false
+      - key: OUTREACH_DRY_RUN
+        sync: false
+      - key: OUTREACH_DAILY_CAP
+        sync: false
