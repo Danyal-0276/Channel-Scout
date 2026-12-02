@@ -477,7 +477,7 @@ class Database:
             """SELECT CASE
                  WHEN EXISTS (SELECT 1 FROM send_attempts WHERE retry_at>now()) THEN 'gmail_backoff'
                  WHEN (SELECT count(*) FROM send_attempts
-                       WHERE (claimed_at AT TIME ZONE 'UTC')::date=(now() AT TIME ZONE 'UTC')::date)>=%s
+                       WHERE (claimed_at AT TIME ZONE 'Asia/Karachi')::date=(now() AT TIME ZONE 'Asia/Karachi')::date)>=%s
                    THEN 'daily_cap'
                  WHEN paused THEN 'sender_paused'
                END AS reason FROM sender_control WHERE singleton""",
@@ -515,7 +515,7 @@ class Database:
                AND NOT EXISTS (SELECT 1 FROM send_attempts s WHERE
                   (s.draft_id=d.id AND (s.status<>'Rejected' OR s.retry_at IS NULL OR
                       s.retry_at>now() OR s.attempt_count>=3 OR
-                      (s.claimed_at AT TIME ZONE 'UTC')::date >= (now() AT TIME ZONE 'UTC')::date))
+                      (s.claimed_at AT TIME ZONE 'Asia/Karachi')::date >= (now() AT TIME ZONE 'Asia/Karachi')::date))
                   OR (s.status<>'Rejected' AND (s.channel_id=d.channel_id OR s.normalized_recipient=d.recipient)))""",
             (draft_id, days),
         ).fetchone()

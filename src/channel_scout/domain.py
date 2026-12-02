@@ -19,6 +19,10 @@ BUSINESS_CONTEXT = re.compile(
     re.I,
 )
 URL = re.compile(r"https?://[^\s<>\x22]+", re.I)
+OUTREACH_TIMEZONE = "Asia/Karachi"
+OUTREACH_START_HOUR = 1
+OUTREACH_WINDOW_LABEL = "1:00–2:00 a.m. Pakistan time"
+
 DEFAULT_EXCLUSIONS = ("BD", "IN", "PK")
 COUNTRY_ALIASES = {
     "uk": "GB",

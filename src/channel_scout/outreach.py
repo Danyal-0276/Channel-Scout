@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from .domain import normalize_email
+from .domain import OUTREACH_START_HOUR, OUTREACH_TIMEZONE, normalize_email
 from .integrations import ApiError, INLINE_APPROVAL_EVIDENCE, LEAD_HEADERS, LEAD_LAST
 from .sheets_sync import (
     ARCHIVE_INLINE_EMAIL_HEADER,
@@ -149,15 +149,15 @@ def reviewed_snapshot(sheets, draft, decision):
 
 
 def outreach_window_open(now=None):
-    zone = ZoneInfo("Asia/Karachi")
+    zone = ZoneInfo(OUTREACH_TIMEZONE)
     pakistan_time = datetime.now(zone) if now is None else now.astimezone(zone)
-    return pakistan_time.hour == 22
+    return pakistan_time.hour == OUTREACH_START_HOUR
 
 
 def next_retry_at(delay, now=None):
-    zone = ZoneInfo("Asia/Karachi")
+    zone = ZoneInfo(OUTREACH_TIMEZONE)
     current = datetime.now(zone) if now is None else now.astimezone(zone)
-    next_night = (current + timedelta(days=1)).replace(hour=22, minute=0, second=0, microsecond=0)
+    next_night = (current + timedelta(days=1)).replace(hour=OUTREACH_START_HOUR, minute=0, second=0, microsecond=0)
     return max(next_night, current + timedelta(seconds=delay))
 
 

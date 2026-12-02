@@ -12,7 +12,7 @@ import psycopg
 
 from .config import ConfigError, Settings
 from .db import Database
-from .domain import CHANNEL_ID, fingerprint, normalize_email, validate_draft
+from .domain import CHANNEL_ID, OUTREACH_WINDOW_LABEL, fingerprint, normalize_email, validate_draft
 from .integrations import ApiError, Gmail, GoogleToken, Model, Sheets, YouTube
 from .operator_settings import draft_profile, read_settings, setup_settings
 from .outreach import export_review_csv, outreach_window_open, run_sender
@@ -333,7 +333,7 @@ def main(argv=None):
             and (args.live or args.scheduled)
             and not outreach_window_open()
         ):
-            print("Approved outreach waits for 10:00–11:00 p.m. Pakistan time.")
+            print(f"Approved outreach waits for {OUTREACH_WINDOW_LABEL}.")
             return 0
         maintenance = command in {
             "migrate",
