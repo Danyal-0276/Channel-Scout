@@ -576,3 +576,20 @@ def test_discovery_adds_public_email_from_consistent_video_descriptions(postgres
     assert row["Contact Email"] == "public@example.com"
     assert row["Contact Source URL"] == "https://www.youtube.com/watch?v=latest"
     assert row["Priority"] == "High"
+
+@pytest.mark.postgres
+def test_new_sheet_rows_require_recent_publication_evidence(postgres):
+    db, _ = postgres
+    keyword = {
+        "id": "activity-test", "niche": "Business", "query": "podcast",
+        "mode": "channel", "target_format": "",
+    }
+    db.keywords([keyword])
+    now = datetime.now(timezone.utc)
+    recent, stale, unknown = (lead("UC" + letter * 22) for letter in "ABC")
+    recent["metadata"]["publications"] = [(now - timedelta(days=89)).isoformat()]
+    stale["metadata"]["publications"] = [(now - timedelta(days=91)).isoformat()]
+    db.ingest(keyword, [recent, stale, unknown])
+
+    candidates = db.pending_channels(10, sheet_ids=[], require_recent_upload=True)
+    assert [candidate["id"] for candidate in candidates] == [recent["id"]]
