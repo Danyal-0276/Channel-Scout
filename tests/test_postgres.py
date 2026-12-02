@@ -382,6 +382,32 @@ def test_public_email_priority_and_qualified_only_without_contact(postgres):
 
 
 @pytest.mark.postgres
+def test_new_sheet_leads_publish_before_an_existing_public_contact_refresh(postgres):
+    db, _ = postgres
+    sheet = SheetFixture()
+    keyword = {"id": "keyword", "niche": "Business", "query": "podcast", "mode": "channel", "target_format": ""}
+    db.keywords([keyword])
+    existing, new, excluded = ("UC" + char * 22 for char in "ABC")
+    old_lead = {**lead(existing), "public_email": "public@example.com"}
+    db.ingest(keyword, [old_lead])
+    sync_sheets(db, sheet, 1, {})
+    db.ingest(keyword, [
+        old_lead, lead(new), {**lead(excluded), "selection": "Excluded", "reason": "fixture_exclusion"},
+    ])
+
+    report = {}
+    sync_sheets(db, sheet, 1, report)
+    assert [row[0] for row in sheet.tabs["Leads"][1:]] == [existing, new]
+    assert report["new_leads_published"] == 1
+    assert report["existing_leads_updated"] == 0
+
+    # A qualifying channel can be missing even after a previous successful sync.
+    sheet.tabs["Leads"].pop()
+    sync_sheets(db, sheet, 1, {})
+    assert [row[0] for row in sheet.tabs["Leads"][1:]] == [existing, new]
+
+
+@pytest.mark.postgres
 def test_rolling_discovery_checks_one_due_keyword_per_run(postgres):
     db, _ = postgres
     sheet = SheetFixture()

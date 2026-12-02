@@ -251,8 +251,9 @@ def scheduled(args, db, settings, client):
                 sender_name=sender_name,
             )
     elif command == "sync-sheets":
+        sheet_limit = settings.integer("CHANNELSCOUT_SHEET_BATCH_LIMIT", 200, 1, 500)
         with db.job(command) as report:
-            sync_sheets(db, sheets_client(settings, client), limit, report)
+            sync_sheets(db, sheets_client(settings, client), sheet_limit, report)
     else:
         dry_run = settings.flag("OUTREACH_DRY_RUN", True)
         if args.scheduled and (

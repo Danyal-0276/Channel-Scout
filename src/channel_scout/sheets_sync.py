@@ -334,25 +334,17 @@ def sync_sheets(db, sheets, limit, report):
         and email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER
         and sheets.rows("'Leads'!AL4") == [[INLINE_APPROVAL_HEADER]]
     )
-    pending = db.pending_channels(limit)
-    new_leads = [
-        lead
-        for lead in pending
-        if lead["id"] not in lead_index
-        and (
-            lead["selection"] == "Qualified"
-            or (
-                lead["selection"] == "Needs Review"
-                and lead["contact_status"] == "Verified public contact"
-            )
-        )
-    ]
+    pending = db.pending_channels(limit, sheet_ids=list(lead_index))
+    new_leads = [lead for lead in pending if lead["id"] not in lead_index]
     existing = [lead for lead in pending if lead["id"] in lead_index]
     append_leads(sheets, new_leads, lead_index)
-    if existing:
+    # Restore the draft binding when an existing visible row lost its source row.
+    recovered = [lead for lead in new_leads if inline_approval and lead["id"] in email_index]
+    projected = existing + recovered
+    if projected:
         check_index = row_index(sheets.rows("'Leads'!A2:A"))
         if any(
-            check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in existing
+            check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in projected
         ):
             raise ApiError("sheets", "row_moved_during_sync")
         updates = []
@@ -364,7 +356,7 @@ def sync_sheets(db, sheets, limit, report):
                 for tab in sheets.metadata()["sheets"]
                 if tab["properties"]["title"] == "Leads"
             )
-        for lead in existing:
+        for lead in projected:
             index = lead_index[lead["id"]]
             data = lead_row(lead)
             updates.append(
@@ -397,7 +389,7 @@ def sync_sheets(db, sheets, limit, report):
                     )
         if approval_updates:
             # Switch the visible draft and its approval target together.
-            for update, lead in zip(updates, existing, strict=True):
+            for update, lead in zip(updates, projected, strict=True):
                 row = []
                 for value in update["values"][0]:
                     if value == "":
@@ -427,7 +419,7 @@ def sync_sheets(db, sheets, limit, report):
             sheets.put_batch(updates)
         check_index = row_index(sheets.rows("'Leads'!A2:A"))
         if any(
-            check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in existing
+            check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in projected
         ):
             raise ApiError("sheets", "projection_verification_failed")
     if email_rows is not None:
@@ -456,8 +448,9 @@ def sync_sheets(db, sheets, limit, report):
                 raise ApiError("sheets", "manual_email_rows_moved")
             sheets.put(address, missing)
     report["leads_synced"] = len(new_leads) + len(existing)
-    for lead in pending:
-        db.acknowledge_channel(lead["id"], lead["sheet_revision"])
+    report["new_leads_published"] = len(new_leads)
+    report["existing_leads_updated"] = len(existing)
+    db.acknowledge_channels(pending)
     run_index = row_index(sheets.rows("'Run Log'!A2:M"))
     for run in db.pending_runs(limit):
         data = run["report"]

@@ -365,7 +365,7 @@ class Database:
             ).fetchall()
             self.recompute_selection([row["channel_id"] for row in aged])
 
-    def pending_channels(self, limit, *, export=False):
+    def pending_channels(self, limit, *, export=False, sheet_ids=None):
         return self.execute(
             """SELECT c.*, d.id AS draft_id,d.subject,d.body,d.review_token,d.recipient,
                       s.status AS send_status,
@@ -379,25 +379,36 @@ class Database:
                LEFT JOIN LATERAL (SELECT * FROM drafts WHERE channel_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
                LEFT JOIN LATERAL (SELECT * FROM send_attempts WHERE channel_id=c.id
                                   ORDER BY (status<>'Rejected') DESC,claimed_at DESC LIMIT 1) s ON true
-               WHERE (NOT %s AND c.sheet_synced<c.sheet_revision)
+               CROSS JOIN LATERAL (
+                   SELECT c.id=ANY(%s::text[]) AS present,
+                          c.archive_reason IS NULL AND (
+                              c.selection='Qualified' OR
+                              (c.selection='Needs Review' AND c.contact_status='Verified public contact')
+                          ) AS publishable
+               ) sheet
+               WHERE (NOT %s AND (sheet.present IS NULL OR sheet.present OR sheet.publishable)
+                      AND (c.sheet_synced<c.sheet_revision OR (NOT sheet.present AND sheet.publishable)))
                   OR (%s AND c.selection='Qualified' AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
                       AND c.draft_status='Pending Approval' AND c.contact_status IN ('Verified public contact','Manual contact')
                       AND c.contact_email=d.recipient AND s.status IS NULL)
                ORDER BY COALESCE(s.status='Gmail Accepted',false) DESC,
                         (c.selection='Qualified' AND c.archive_reason IS NULL
                          AND c.contact_status='Manual contact') DESC,
+                        (NOT sheet.present AND sheet.publishable) DESC NULLS LAST,
                         CASE WHEN c.selection='Excluded' THEN 2
                              WHEN c.contact_status='Verified public contact' THEN 0
                              WHEN c.selection='Qualified' THEN 1 ELSE 2 END,
                         c.sheet_synced,c.id LIMIT %s""",
-            (export, export, limit),
+            (sheet_ids, export, export, limit),
         ).fetchall()
 
-    def acknowledge_channel(self, channel_id, revision):
-        self.execute(
-            "UPDATE channels SET sheet_synced=GREATEST(sheet_synced,%s) WHERE id=%s",
-            (revision, channel_id),
-        )
+    def acknowledge_channels(self, leads):
+        if leads:
+            self.execute(
+                """UPDATE channels c SET sheet_synced=GREATEST(c.sheet_synced,p.revision)
+                   FROM unnest(%s::text[],%s::bigint[]) AS p(id,revision) WHERE c.id=p.id""",
+                ([lead["id"] for lead in leads], [lead["sheet_revision"] for lead in leads]),
+            )
 
     def pending_runs(self, limit):
         return self.execute(
