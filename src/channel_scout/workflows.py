@@ -9,6 +9,7 @@ from uuid import uuid4
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
+from .pitches import angle, client_example, template, video_packet
 from .domain import (
     BUSINESS_EMAIL,
     URL,
@@ -156,7 +157,7 @@ def discovery_graph(db, youtube, activity_enabled, now):
                 business_emails(description) if selection != "Excluded" else set()
             )
             public_email = next(iter(addresses)) if len(addresses) == 1 else None
-            if selection == "Qualified" and not addresses and len(upload_ids) >= 2:
+            if selection == "Qualified" and upload_ids:
                 video_candidates[channel_id] = upload_ids
             records.append(
                 dict(
@@ -180,7 +181,8 @@ def discovery_graph(db, youtube, activity_enabled, now):
                 contact = repeated_video_contact(
                     row["id"], video_candidates.get(row["id"], []), descriptions
                 )
-                if contact:
+                row["metadata"]["recent_videos"] = video_packet(video_candidates.get(row["id"], []), descriptions, row["id"])
+                if contact and not business_emails(row["metadata"]["description"]):
                     row["public_email"] = contact["email"]
                     row["public_email_source"] = contact["source"]
                     row["metadata"]["video_public_contact"] = contact
@@ -301,6 +303,7 @@ class DraftState(TypedDict, total=False):
     draft_key: str
     status: str
     output: dict
+    category: str
     provider: str
     model: str
     delay_hours: float
@@ -385,7 +388,7 @@ def grounded_opening(output, evidence):
 
 
 def drafting_graph(
-    db, primary, fallback, offer, hosts, now, fetch=read_contact_page, *, sender_name=""
+    db, primary, fallback, offer, hosts, now, fetch=read_contact_page, *, sender_name="", personalized=False
 ):
     def contact(state):
         lead = state["lead"]
@@ -481,6 +484,31 @@ def drafting_graph(
             "delay_hours": 24,
         }
 
+    def prepare(state):
+        lead = state["lead"]
+        if personalized and lead.get("contact_status") == "Verified public contact" and lead.get("contact_email") and lead.get("contact_source"):
+            packet = {"email": lead["contact_email"], "source": lead["contact_source"],
+                      "contact_status": "Verified public contact", "delay_hours": 24}
+        else:
+            packet = contact(state)
+        if not personalized or not packet.get("email"):
+            return packet
+        lead = state["lead"]
+        metadata = lead["metadata"]
+        category, guidance = angle(lead, now)
+        evidence = channel_evidence(metadata, include_titles=True)
+        for video in metadata.get("recent_videos", [])[:3]:
+            title = text(video["title"], 150)
+            excerpts = list(evidence_packet(video.get("description", "")).values())
+            evidence["video-" + video["id"]] = text(title + ". " + " ".join(excerpts[:1]), 430)
+        key = fingerprint("channel-pitch-v1", category, guidance, evidence, metadata.get("title"),
+                          sender_name, offer, lead["id"], packet["email"], str(lead.get("archive_updated_at")))
+        key = f"pitch-v1:{category}:{key}"
+        prior = db.latest_draft(lead["id"])
+        status = "Pending Approval" if prior and prior["fingerprint"] in {key, key + ":reviewed"} else ""
+        packet.update(evidence=evidence, draft_key=key, category=category, status=status if evidence else "Needs Review")
+        return packet
+
     def manual_template(channel):
         channel = text(
             channel.replace("[address removed]", "").replace("[link removed]", ""), 100
@@ -513,6 +541,48 @@ def drafting_graph(
         }
 
     def generate(state):
+        if personalized:
+            category, guidance = angle(state["lead"], now)
+            channel = text(BUSINESS_EMAIL.sub("", URL.sub("", state["lead"]["metadata"].get("title", ""))), 100)
+            evidence = state["evidence"]
+            for model in [primary, fallback or primary]:
+                try:
+                    raw = model.draft(offer + " " + guidance, channel, evidence, example=client_example(category))
+                    output = validate_draft(raw, evidence)
+                    if output.status != "draft" or not grounded_opening(output, evidence) or len(output.body) > 650:
+                        continue
+                    output.body = template(category, channel, output.body.strip(), sender_name)
+                    return {"output": output.model_dump(), "provider": model.provider, "model": model.model,
+                            "status": "Pending Approval"}
+                except ApiError as error:
+                    if error.status == 400:
+                        continue
+                    if error.retryable and not fallback:
+                        break
+                    if not error.retryable:
+                        raise
+                except ValueError:
+                    continue
+            # Keep a reviewable, grounded draft when the model abstains or is throttled.
+            for source, snippet in evidence.items():
+                if not snippet.startswith("Public upload title: "):
+                    continue
+                title = snippet.removeprefix("Public upload title: ").strip()
+                idea = {
+                    "Single Format": "I could use that topic for a companion cut in a second format, with its own opening.",
+                    "Slow Uploads": "I could turn a focused section on that topic into a standalone cut between releases.",
+                    "Normal Uploads": "I could build a repeatable opening around the episode question for the next installment.",
+                    "Default": "I could open a sample edit with the question behind that title, then cut directly to the explanation.",
+                }[category]
+                personal = f'Your upload "{title}" caught my attention. {idea}'
+                try:
+                    output = validate_draft(json.dumps({"status":"draft","subject":text(f"An edit idea for {title}",95),
+                        "body":personal,"evidence_ids":[source]}), evidence)
+                except ValueError:
+                    continue
+                output.body = template(category, channel, personal, sender_name)
+                return {"output":output.model_dump(),"provider":"template","model":"grounded-title-v1","status":"Pending Approval"}
+            return {"status": "Needs Review", "delay_hours": 12}
         model = primary
         channel = text(
             BUSINESS_EMAIL.sub(
@@ -585,6 +655,13 @@ def drafting_graph(
 
         channel_id = state["lead"]["id"]
         with db.conn.transaction():
+            if personalized:
+                db.lock_transaction("delivery")
+                current = db.execute("SELECT contact_email,archive_reason FROM channels WHERE id=%s FOR UPDATE", (channel_id,)).fetchone()
+                if current["archive_reason"] or current["contact_email"] != state["lead"].get("contact_email"):
+                    return {}
+                if db.execute("SELECT 1 FROM send_attempts WHERE channel_id=%s AND status<>'Rejected'", (channel_id,)).fetchone():
+                    return {}
             if "output" in state:
                 db.save_draft(
                     channel_id,
@@ -605,7 +682,7 @@ def drafting_graph(
         return {}
 
     graph = StateGraph(DraftState)
-    graph.add_node("contact", contact)
+    graph.add_node("contact", prepare)
     graph.add_node("generate", generate)
     graph.add_node("persist", persist)
     graph.add_edge(START, "contact")
@@ -631,6 +708,7 @@ def run_drafting(
     *,
     sender_name="",
     cycle_deadline=None,
+    personalized=False,
 ):
     graph = drafting_graph(
         db,
@@ -639,7 +717,7 @@ def run_drafting(
         offer,
         approved_hosts,
         datetime.now(timezone.utc),
-        sender_name=sender_name,
+        sender_name=sender_name, personalized=personalized,
     )
     if cycle_deadline is None:
         leads = db.drafting_queue(limit, refresh)

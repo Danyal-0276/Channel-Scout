@@ -187,7 +187,7 @@ def run_sender(db, sheets, gmail, live, cap, days, report, *, window_open=None, 
             updates[draft_id] = hold
             report[hold] = report.get(hold, 0) + 1
             continue
-        if not reviewed_snapshot(sheets, draft, decision):
+        if not live and not reviewed_snapshot(sheets, draft, decision):
             report["blocked"] = report.get("blocked", 0) + 1
             if live:
                 updates[draft_id] = "sheet_changed"

@@ -252,6 +252,7 @@ def scheduled(args, db, settings, client):
                 report,
                 refresh=args.refresh,
                 sender_name=sender_name,
+                personalized=True,
                 cycle_deadline=time.monotonic() + 420 if args.prepare_cycle else None,
             )
     elif command == "sync-sheets":

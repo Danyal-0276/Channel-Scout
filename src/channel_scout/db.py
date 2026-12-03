@@ -284,6 +284,7 @@ class Database:
                AND metadata_at>now()-interval '29 days'
                AND (draft_due<=now() OR (%s AND draft_status='Pending Approval'))
                AND contact_status<>'Invalid manual email'
+               AND NOT EXISTS (SELECT 1 FROM send_attempts s WHERE s.channel_id=channels.id AND s.status<>'Rejected')
                AND (%s::boolean IS NULL OR
                     (contact_status IN ('Manual contact','Verified public contact'))=%s)
                ORDER BY (contact_status='Manual contact' AND draft_status<>'Pending Approval') DESC,
