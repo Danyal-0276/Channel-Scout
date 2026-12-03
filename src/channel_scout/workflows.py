@@ -505,7 +505,7 @@ def drafting_graph(
                           sender_name, offer, lead["id"], packet["email"], str(lead.get("archive_updated_at")))
         key = f"pitch-v1:{category}:{key}"
         prior = db.latest_draft(lead["id"])
-        status = "Pending Approval" if prior and prior["fingerprint"] == key else ""
+        status = "Pending Approval" if prior and prior["fingerprint"] in {key, key + ":reviewed"} else ""
         packet.update(evidence=evidence, draft_key=key, category=category, status=status if evidence else "Needs Review")
         return packet
 
@@ -575,8 +575,11 @@ def drafting_graph(
                     "Default": "I could open a sample edit with the question behind that title, then cut directly to the explanation.",
                 }[category]
                 personal = f'Your upload "{title}" caught my attention. {idea}'
-                output = validate_draft(json.dumps({"status":"draft","subject":text(f"An edit idea for {title}",95),
-                    "body":personal,"evidence_ids":[source]}), evidence)
+                try:
+                    output = validate_draft(json.dumps({"status":"draft","subject":text(f"An edit idea for {title}",95),
+                        "body":personal,"evidence_ids":[source]}), evidence)
+                except ValueError:
+                    continue
                 output.body = template(category, channel, personal, sender_name)
                 return {"output":output.model_dump(),"provider":"template","model":"grounded-title-v1","status":"Pending Approval"}
             return {"status": "Needs Review", "delay_hours": 12}
