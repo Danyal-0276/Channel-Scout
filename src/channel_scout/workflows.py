@@ -555,6 +555,8 @@ def drafting_graph(
                     return {"output": output.model_dump(), "provider": model.provider, "model": model.model,
                             "status": "Pending Approval"}
                 except ApiError as error:
+                    if error.status == 400:
+                        continue
                     if error.retryable and not fallback:
                         break
                     if not error.retryable:

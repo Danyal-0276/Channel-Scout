@@ -111,3 +111,9 @@ $env:CHANNELSCOUT_TEST_POSTGRES = '1'
 ```
 
 Tests run on disposable schemas. The evaluation script calls your configured model on synthetic facts and reports machine-checked schema, abstention, banned phrases, and latency. Add `--review-file logs\synthetic-review.json` after creating the ignored `logs` directory to save synthetic drafts for human review. Use `--target fallback` after configuring an Ollama fallback. Confirm factual grounding and suitability with a representative labeled holdout before live outreach. Model evaluation never calls Gmail.
+
+### Personalized outreach
+
+ChannelScout chooses Single Format when a reviewed format or three consistently classified recent uploads support it. Uploads longer than three minutes count as long-form for this purpose. A short duration alone cannot identify a Short. A short upload also needs a Shorts tag. The sample describes recent uploads only. Otherwise a median observed gap of at least 21 days selects Slow Uploads. At least three publication dates with all observed gaps of 14 days or less select Normal Uploads. Other channels use Default. Cadence uses distinct public upload dates within 90 days.
+
+The writer receives the category example, the editing offer, recent public titles and description excerpts. It proposes an editing idea grounded in that text. The application adds Abdullah’s portfolio links, trial offer and signature. A title-based fallback is recorded separately when the model cannot produce a grounded paragraph. Draft versions retain their category in the fingerprint. Rewritten drafts require approval again.
