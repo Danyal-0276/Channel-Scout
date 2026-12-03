@@ -700,7 +700,7 @@ class Model:
                     "model": self.model,
                     "messages": messages,
                     "stream": False,
-                    "max_completion_tokens": 1200,
+                    "max_completion_tokens": 650 if example else 1200,
                     "reasoning_effort": "low",
                     "response_format": {
                         "type": "json_schema",
