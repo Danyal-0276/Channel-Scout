@@ -545,7 +545,7 @@ def drafting_graph(
             category, guidance = angle(state["lead"], now)
             channel = text(BUSINESS_EMAIL.sub("", URL.sub("", state["lead"]["metadata"].get("title", ""))), 100)
             evidence = state["evidence"]
-            for model in [primary, fallback or primary]:
+            for attempt, model in enumerate((primary, fallback or primary)):
                 try:
                     raw = model.draft(offer + " " + guidance, channel, evidence, example=client_example(category))
                     output = validate_draft(raw, evidence)
@@ -558,6 +558,9 @@ def drafting_graph(
                     if error.status == 400:
                         continue
                     if error.retryable and not fallback:
+                        if error.code == "rate_limited" and attempt == 0 and 0 < error.delay <= 45:
+                            time.sleep(error.delay + 1)
+                            continue
                         break
                     if not error.retryable:
                         raise
