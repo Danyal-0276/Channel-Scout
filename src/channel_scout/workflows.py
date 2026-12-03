@@ -485,6 +485,20 @@ def drafting_graph(
         }
 
     def prepare(state):
+        if personalized:
+            lead = state["lead"]
+            if lead.get("draft_status") == "Pending Approval" and lead.get("contact_email"):
+                prior = db.latest_draft(lead["id"])
+                archived_at = lead.get("archive_updated_at")
+                if (prior and prior["recipient"] == lead["contact_email"]
+                        and (not archived_at or prior["created_at"] > archived_at)):
+                    return {
+                        "email": lead["contact_email"],
+                        "source": lead.get("contact_source"),
+                        "contact_status": lead["contact_status"],
+                        "status": "Pending Approval",
+                        "delay_hours": 24,
+                    }
         lead = state["lead"]
         if personalized and lead.get("contact_status") == "Verified public contact" and lead.get("contact_email") and lead.get("contact_source"):
             packet = {"email": lead["contact_email"], "source": lead["contact_source"],
@@ -547,7 +561,8 @@ def drafting_graph(
             evidence = state["evidence"]
             for attempt, model in enumerate((primary, fallback or primary)):
                 try:
-                    raw = model.draft(offer + " " + guidance, channel, evidence, example=client_example(category))
+                    raw = model.draft(offer, channel, evidence, example=client_example(category),
+                                      category=category, guidance=guidance)
                     output = validate_draft(raw, evidence)
                     if output.status != "draft" or not grounded_opening(output, evidence) or len(output.body) > 650:
                         continue
