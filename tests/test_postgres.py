@@ -412,6 +412,13 @@ def test_manual_email_readies_draft_and_changed_address_blocks_approval(postgres
     report = {}
     run_sender(db, sheet, None, False, 5, 7, report)
     assert report["eligible"] == 1
+
+    # Re-entering the same recipient under a different contact source preserves the draft.
+    db.execute("UPDATE channels SET contact_status='Verified public contact' WHERE id=%s",(channel,))
+    assert import_manual_emails(db, sheet) == 1
+    current = db.execute("SELECT draft_status FROM channels WHERE id=%s",(channel,)).fetchone()
+    assert current["draft_status"] == "Pending Approval"
+    assert str(db.latest_draft(channel)["id"]) == visible["Draft ID"]
     entries[0][-1] = "changed@example.com"
     report = {}
     run_sender(db, sheet, None, False, 5, 7, report)

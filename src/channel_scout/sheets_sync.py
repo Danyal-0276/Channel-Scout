@@ -28,10 +28,13 @@ INLINE_EMAIL_FORMULA = (
 _OUTREACH_STATE = f"INDEX($BM$5:$CR,{_VIEW_ROW},26)"
 _BOUND_EMAIL = f"INDEX($BM$5:$CR,{_VIEW_ROW},10)"
 INLINE_OUTREACH_STATUS_FORMULA = (
-    f'=IFERROR(LET(state,{_OUTREACH_STATE},'
-    f'IF(AND(state="Pending Approval",INDEX($AL:$AL,ROW())="Approved",'
-    f'LOWER(TRIM(INDEX($AK:$AK,ROW())))=LOWER({_BOUND_EMAIL})),'
-    '"Approved - queued",IF(ISBLANK(state),"",state))),"")'
+    f'=IFERROR(LET(state,{_OUTREACH_STATE},email,LOWER(TRIM(INDEX($AK:$AK,ROW()))),'
+    f'recipient,LOWER({_BOUND_EMAIL}),'
+    'IF(REGEXMATCH(TO_TEXT(state),"^Sent($| [|])"),state,'
+    'IF(AND(REGEXMATCH(email,"^[^ @]+@[^ @]+[.][^ @]+$"),OR(email<>recipient,state="")),'
+    '"Waiting for draft for this email",'
+    'IF(AND(state="Pending Approval",INDEX($AL:$AL,ROW())="Approved",email=recipient),'
+    '"Approved - queued",IF(ISBLANK(state),"",state))))),"")'
 )
 
 
