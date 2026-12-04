@@ -9,6 +9,7 @@ from .integrations import ApiError, INLINE_APPROVAL_EVIDENCE, LEAD_HEADERS, LEAD
 from .sheets_sync import (
     ARCHIVE_INLINE_EMAIL_HEADER,
     INLINE_EMAIL_FORMULA,
+    INLINE_EMAIL_FORMULAS,
     INLINE_EMAIL_HEADER,
     lead_row,
     manual_email_rows,
@@ -131,8 +132,16 @@ def reviewed_snapshot(sheets, draft, decision):
             draft["body"],
         ):
             return False
-    if inline and not expected and entry[2] != INLINE_EMAIL_FORMULA:
-        return False
+    if inline:
+        raw_email = entry[2] if len(entry) > 2 else ""
+        if not expected and raw_email not in INLINE_EMAIL_FORMULAS:
+            return False
+        if expected and raw_email == INLINE_EMAIL_FORMULA:
+            # A restored formula can display the saved manual address. Confirm what
+            # the reviewer sees without accepting formulas entered by a user.
+            if sheets.rows(f"'Leads'!AK{number}", params={"valueRenderOption": "UNFORMATTED_VALUE"}) != [[expected]]:
+                return False
+            manual = expected
     return (
         manual == expected
         and valid_recipient

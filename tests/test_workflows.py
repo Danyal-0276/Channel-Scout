@@ -665,6 +665,18 @@ def test_inline_email_reads_only_literal_input_as_manual():
     saved = inline_lead_row(CHANNEL, "manual@example.com")["values"]
     assert saved[4] == {"userEnteredValue": {"stringValue": CHANNEL}}
     assert saved[10] == {"userEnteredValue": {"stringValue": "manual@example.com"}}
+
+    from channel_scout.sheets_sync import LEGACY_INLINE_EMAIL_FORMULA, apply_manual_email_inputs
+
+    blank = "UC" + "D" * 22
+    legacy = "UC" + "E" * 22
+    captured = {}
+    apply_manual_email_inputs(
+        SimpleNamespace(set_manual_emails=captured.update),
+        [*entries, [blank, "", ""], [legacy, "", LEGACY_INLINE_EMAIL_FORMULA]],
+        {**index, blank: 8, legacy: 9},
+    )
+    assert captured == {"UC" + "B" * 22: "manual@example.com", "UC" + "C" * 22: None, blank: ""}
     assert "ROW()),11)" in saved[11]["userEnteredValue"]["formulaValue"]
 
 

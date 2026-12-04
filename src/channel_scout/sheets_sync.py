@@ -21,17 +21,26 @@ ARCHIVE_ACTIONS = {
     "Archive — Other": "Other",
 }
 _VIEW_ROW = "INDEX($BH:$BH,ROW())"
-INLINE_EMAIL_FORMULA = (
+LEGACY_INLINE_EMAIL_FORMULA = (
     f'=IFERROR(IF(INDEX($BM$5:$CR,{_VIEW_ROW},23)="Verified public contact",'
     f'INDEX($BM$5:$CR,{_VIEW_ROW},10),""),"")'
 )
+INLINE_EMAIL_FORMULA = (
+    f'=IFERROR(IF(REGEXMATCH(TO_TEXT(INDEX($BM$5:$CR,{_VIEW_ROW},23)),'
+    '"^(Verified public contact|Manual contact)$"),'
+    f'INDEX($BM$5:$CR,{_VIEW_ROW},10),""),"")'
+)
+INLINE_EMAIL_FORMULAS = {INLINE_EMAIL_FORMULA, LEGACY_INLINE_EMAIL_FORMULA}
 _OUTREACH_STATE = f"INDEX($BM$5:$CR,{_VIEW_ROW},26)"
 _BOUND_EMAIL = f"INDEX($BM$5:$CR,{_VIEW_ROW},10)"
 INLINE_OUTREACH_STATUS_FORMULA = (
-    f'=IFERROR(LET(state,{_OUTREACH_STATE},'
-    f'IF(AND(state="Pending Approval",INDEX($AL:$AL,ROW())="Approved",'
-    f'LOWER(TRIM(INDEX($AK:$AK,ROW())))=LOWER({_BOUND_EMAIL})),'
-    '"Approved - queued",IF(ISBLANK(state),"",state))),"")'
+    f'=IFERROR(LET(state,{_OUTREACH_STATE},email,LOWER(TRIM(INDEX($AK:$AK,ROW()))),'
+    f'recipient,LOWER({_BOUND_EMAIL}),'
+    'IF(REGEXMATCH(TO_TEXT(state),"^Sent($| [|])"),state,'
+    'IF(AND(REGEXMATCH(email,"^[^ @]+@[^ @]+[.][^ @]+$"),OR(email<>recipient,state="")),'
+    '"Waiting for draft for this email",'
+    'IF(AND(state="Pending Approval",INDEX($AL:$AL,ROW())="Approved",email=recipient),'
+    '"Approved - queued",IF(ISBLANK(state),"",state))))),"")'
 )
 
 
@@ -87,7 +96,8 @@ def inline_lead_row(
     cells = [
         formula(
             '=LET(email,INDEX($AK:$AK,ROW()),IF(email="","",'
-            'IF(ISFORMULA(INDIRECT("AK"&ROW())),"Found by ChannelScout","Manual")))'
+            'IF(ISFORMULA(INDIRECT("AK"&ROW())),'
+            f'IF(INDEX($BM$5:$CR,{_VIEW_ROW},23)="Manual contact","Manual","Found by ChannelScout"),"Manual")))'
         )
     ]
     if action is not None:
@@ -98,7 +108,7 @@ def inline_lead_row(
         elif column == 10:
             value = (
                 formula(email)
-                if email == INLINE_EMAIL_FORMULA
+                if email in INLINE_EMAIL_FORMULAS
                 else {"userEnteredValue": {"stringValue": email}}
             )
         elif column == 11 and approval is not None:
@@ -165,7 +175,7 @@ def append_inline_leads(sheets, ids, email_index, *, db=None, approval_rows=None
 
 def manual_email_value(row):
     value = str(row[2]).strip() if len(row) > 2 else ""
-    if not value or value == INLINE_EMAIL_FORMULA:
+    if not value or value in INLINE_EMAIL_FORMULAS:
         return ""
     try:
         return normalize_email(value)
@@ -197,6 +207,8 @@ def apply_manual_email_inputs(db, rows, index):
         {
             channel: manual_email_value(rows[number - 4])
             for channel, number in index.items()
+            # The default formula displays saved data and does not clear it.
+            if len(rows[number - 4]) < 3 or rows[number - 4][2] not in INLINE_EMAIL_FORMULAS
         }
     )
 

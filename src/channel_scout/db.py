@@ -249,7 +249,11 @@ class Database:
                    FROM unnest(%s::text[],%s::text[]) AS entries(id,email)
                )
                UPDATE channels c SET contact_email=i.email,contact_source=NULL,contact_status=i.status,
-                      draft_status='Needs Review',draft_due=now(),sheet_revision=sheet_revision+1
+                      draft_status=CASE WHEN i.status='Manual contact' AND c.contact_email=i.email
+                                        THEN c.draft_status ELSE 'Needs Review' END,
+                      draft_due=CASE WHEN i.status='Manual contact' AND c.contact_email=i.email
+                                     THEN c.draft_due ELSE now() END,
+                      sheet_revision=sheet_revision+1
                FROM incoming i WHERE c.id=i.id AND (
                    (i.status<>'Unchecked' AND (c.contact_status,c.contact_email) IS DISTINCT FROM (i.status,i.email))
                    OR (i.status='Unchecked' AND c.contact_status IN ('Manual contact','Invalid manual email'))
