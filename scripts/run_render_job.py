@@ -24,9 +24,12 @@ def check(job, settings):
         sheet = sheets_client(settings, client)
         if sheet.rows(f"'Leads'!A1:{LEAD_LAST}1") != [LEAD_HEADERS] or sheet.rows("'Run Log'!A1:M1") != [RUN_HEADERS]:
             raise ConfigError("Unexpected Leads or Run Log headers")
-        if job == "prepare":
+        if job in {"prepare", "manual-drafts"}:
             settings.require("YOUTUBE_API_KEY")
             settings.require("GROQ_API_KEY")
+            if job == "manual-drafts":
+                print("Render manual drafting preflight passed. Sheets, database, and model configuration verified.")
+                return
             profiles, invalid = parse_keywords(sheet.rows(f"'Keywords'!A1:{KEYWORD_LAST}"))
             print(f"Render preparation preflight passed. Enabled searches: {len(profiles)}. Invalid rows: {invalid}.")
         else:
@@ -37,7 +40,7 @@ def check(job, settings):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("job", choices=("prepare", "send"))
+    parser.add_argument("job", choices=("prepare", "manual-drafts", "send"))
     args = parser.parse_args()
     settings = Settings(Path.cwd())
     try:
@@ -51,11 +54,17 @@ def main():
             return 0
         if args.job == "send":
             return run_cli(["send-approved", "--scheduled"])
-        results = [
-            run_cli(["discover", "--rolling"]),
-            run_cli(["draft", "--prepare-cycle"]),
-            run_cli(["sync-sheets", "--drain"]),
-        ]
+        if args.job == "manual-drafts":
+            results = [
+                run_cli(["draft", "--prepare-cycle", "--scope", "manual"]),
+                run_cli(["sync-sheets", "--drain", "--existing-only"]),
+            ]
+        else:
+            results = [
+                run_cli(["discover", "--rolling"]),
+                run_cli(["draft", "--prepare-cycle", "--scope", "public"]),
+                run_cli(["sync-sheets", "--drain"]),
+            ]
         return int(any(results))
     except (ApiError, ConfigError) as error:
         print(str(error))

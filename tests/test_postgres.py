@@ -605,3 +605,20 @@ def test_new_sheet_rows_require_recent_publication_evidence(postgres):
 
     candidates = db.pending_channels(10, sheet_ids=[], require_recent_upload=True)
     assert [candidate["id"] for candidate in candidates] == [recent["id"]]
+
+
+@pytest.mark.postgres
+def test_manual_draft_job_preserves_review_and_cannot_publish_new_leads(postgres):
+    db, _ = postgres
+    keyword = {"id": "manual-split", "niche": "Business", "query": "podcast",
+               "mode": "channel", "target_format": ""}
+    db.keywords([keyword])
+    manual, public, pending = ("UC" + letter * 22 for letter in "ABC")
+    db.ingest(keyword, [lead(manual), lead(public), lead(pending)])
+    db.set_manual_emails({manual: "manual@example.com", pending: "pending@example.com"})
+    db.execute("UPDATE channels SET draft_status='Pending Approval' WHERE id=%s",(pending,))
+
+    assert {row["id"] for row in db.drafting_queue(10, scope="manual")} == {manual}
+    assert {row["id"] for row in db.drafting_queue(10, scope="public")} == {public}
+    existing = db.pending_channels(10, sheet_ids=[manual], existing_only=True)
+    assert {row["id"] for row in existing} == {manual}

@@ -383,7 +383,7 @@ def refresh_lead_action_filter(sheets):
     sheets.batch_update([{"setBasicFilter": {"filter": current}}])
 
 
-def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False):
+def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, existing_only=False):
     db.expire_metadata()
     leads = sheets.rows(f"'Leads'!A1:{LEAD_LAST}1")
     runs = sheets.rows("'Run Log'!A1:M1")
@@ -402,7 +402,7 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False):
         and sheets.rows("'Leads'!AL4") == [[INLINE_APPROVAL_HEADER]]
     )
     pending = db.pending_channels(
-        limit, sheet_ids=list(lead_index), require_recent_upload=require_recent_upload,
+        limit, sheet_ids=list(lead_index), require_recent_upload=require_recent_upload, existing_only=existing_only,
     )
     new_leads = [lead for lead in pending if lead["id"] not in lead_index]
     existing = [lead for lead in pending if lead["id"] in lead_index]
@@ -491,7 +491,7 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False):
             check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in projected
         ):
             raise ApiError("sheets", "projection_verification_failed")
-    if email_rows is not None:
+    if email_rows is not None and not existing_only:
         if email_rows[0] in (INLINE_EMAIL_HEADER, ARCHIVE_INLINE_EMAIL_HEADER):
             append_inline_leads(
                 sheets,
