@@ -40,7 +40,7 @@ services:
     runtime: python
     region: singapore
     plan: 0.5c-512mb
-    schedule: "10,30,50 * * * *"
+    schedule: "10 * * * *"
     autoDeployTrigger: checksPass
     buildCommand: python -m pip install .
     startCommand: python scripts/run_render_job.py manual-drafts
