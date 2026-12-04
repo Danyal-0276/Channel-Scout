@@ -48,7 +48,11 @@ def parser():
     )
     draft.add_argument("--prepare-cycle", action="store_true",
                        help="Process ready email contacts before the limited research batch")
+    draft.add_argument("--scope", choices=("all", "public", "manual"), default="all",
+                       help="Limit drafting to manually entered addresses or other contacts")
     sheet_sync = commands.add_parser("sync-sheets")
+    sheet_sync.add_argument("--existing-only", action="store_true",
+                            help="Update existing Leads only without publishing new channels")
     sheet_sync.add_argument("--drain", action="store_true", help="Publish additional batches within the scheduled cycle")
     export = commands.add_parser("export-outreach")
     export.add_argument("csv_path", type=Path)
@@ -241,7 +245,13 @@ def scheduled(args, db, settings, client):
             if host.strip()
         }
         with db.job(command) as report:
-            report["manual_emails_changed"] = import_manual_emails(db, sheets)
+            report["draft_scope"] = args.scope
+            if args.scope != "public":
+                report["manual_emails_changed"] = import_manual_emails(db, sheets)
+            youtube = None
+            if args.scope == "manual" and settings.get("YOUTUBE_API_KEY"):
+                cap = settings.integer("YOUTUBE_GENERAL_BUDGET", 9000, 1, 1000000)
+                youtube = YouTube(client, settings.require("YOUTUBE_API_KEY"), lambda bucket: db.reserve(bucket, cap))
             run_drafting(
                 db,
                 primary,
@@ -253,6 +263,8 @@ def scheduled(args, db, settings, client):
                 refresh=args.refresh,
                 sender_name=sender_name,
                 personalized=True,
+                scope=args.scope,
+                youtube=youtube,
                 cycle_deadline=time.monotonic() + 420 if args.prepare_cycle else None,
             )
     elif command == "sync-sheets":
@@ -260,7 +272,8 @@ def scheduled(args, db, settings, client):
         sheets = sheets_client(settings, client)
         deadline = time.monotonic() + 120
         with db.job(command) as report:
-            while sync_sheets(db, sheets, sheet_limit, report, require_recent_upload=True) == sheet_limit and args.drain:
+            while sync_sheets(db, sheets, sheet_limit, report, require_recent_upload=True,
+                              existing_only=args.existing_only) == sheet_limit and args.drain:
                 if time.monotonic() >= deadline:
                     report["sheet_sync_budget_reached"] = True
                     report["deferred"] = report.get("deferred", 0) + 1
@@ -312,7 +325,7 @@ def scheduled(args, db, settings, client):
             try:
                 with db.job("sync-sheets") as sync_report:
                     sheet_limit = settings.integer("CHANNELSCOUT_SHEET_BATCH_LIMIT", 200, 1, 500)
-                    sync_sheets(db, sheets, sheet_limit, sync_report, require_recent_upload=True)
+                    sync_sheets(db, sheets, sheet_limit, sync_report, require_recent_upload=True, existing_only=True)
             except ApiError as error:
                 if error.code != "job_already_running":
                     raise

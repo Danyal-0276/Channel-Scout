@@ -282,12 +282,14 @@ class Database:
             )
         }
 
-    def drafting_queue(self, limit, refresh=False, *, contact_ready=None):
+    def drafting_queue(self, limit, refresh=False, *, contact_ready=None, scope="all"):
         return self.execute(
             """SELECT * FROM channels WHERE selection='Qualified' AND archive_reason IS NULL
                AND metadata_at>now()-interval '29 days'
                AND (draft_due<=now() OR (%s AND draft_status='Pending Approval'))
                AND contact_status<>'Invalid manual email'
+               AND CASE %s WHEN 'manual' THEN contact_status='Manual contact' AND draft_status<>'Pending Approval'
+                           WHEN 'public' THEN contact_status<>'Manual contact' ELSE true END
                AND NOT EXISTS (SELECT 1 FROM send_attempts s WHERE s.channel_id=channels.id AND s.status<>'Rejected')
                AND (%s::boolean IS NULL OR
                     (contact_status IN ('Manual contact','Verified public contact'))=%s)
@@ -295,7 +297,7 @@ class Database:
                         (contact_status='Manual contact') DESC,
                         (contact_status='Verified public contact') DESC,
                         (draft_status='Pending Approval' AND %s) DESC,draft_due,id LIMIT %s""",
-            (refresh, contact_ready, contact_ready, refresh, limit),
+            (refresh, scope, contact_ready, contact_ready, refresh, limit),
         ).fetchall()
 
     def save_draft(
@@ -372,7 +374,7 @@ class Database:
             ).fetchall()
             self.recompute_selection([row["channel_id"] for row in aged])
 
-    def pending_channels(self, limit, *, export=False, sheet_ids=None, require_recent_upload=False):
+    def pending_channels(self, limit, *, export=False, sheet_ids=None, require_recent_upload=False, existing_only=False):
         return self.execute(
             """SELECT c.*, d.id AS draft_id,d.subject,d.body,d.review_token,d.recipient,
                       s.status AS send_status, s.reason AS send_reason, s.retry_at, s.attempt_count,
@@ -405,7 +407,7 @@ class Database:
                                   ELSE false END
                           )) AS publishable
                ) sheet
-               WHERE (NOT %s AND (sheet.present IS NULL OR sheet.present OR sheet.publishable)
+               WHERE (NOT %s AND (NOT %s OR sheet.present) AND (sheet.present IS NULL OR sheet.present OR sheet.publishable)
                       AND (c.sheet_synced<c.sheet_revision OR (NOT sheet.present AND sheet.publishable)))
                   OR (%s AND c.selection='Qualified' AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
                       AND c.draft_status='Pending Approval' AND c.contact_status IN ('Verified public contact','Manual contact')
@@ -419,7 +421,7 @@ class Database:
                              WHEN c.contact_status='Verified public contact' THEN 0
                              WHEN c.selection='Qualified' THEN 1 ELSE 2 END,
                         c.sheet_synced,c.id LIMIT %s""",
-            (sheet_ids, require_recent_upload, export, export, limit),
+            (sheet_ids, require_recent_upload, export, existing_only, export, limit),
         ).fetchall()
 
     def acknowledge_channels(self, leads):
