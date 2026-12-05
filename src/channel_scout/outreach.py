@@ -145,7 +145,6 @@ def reviewed_snapshot(sheets, draft, decision):
     return (
         manual == expected
         and valid_recipient
-        and row.get("Selection Status") == "Qualified"
         and row.get("Contact Email") == draft["recipient"]
         and row.get("Subject") == draft["subject"]
         and row.get("Draft Body") == draft["body"]
