@@ -411,7 +411,7 @@ class Database:
                               SELECT 1 FROM jsonb_array_elements_text(
                                   COALESCE(c.metadata->'publications', '[]'::jsonb)
                               ) AS uploads(published)
-                              WHERE CASE WHEN published ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+                              WHERE CASE WHEN published ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T'
                                   THEN published::timestamptz BETWEEN now()-interval '90 days' AND now()
                                   ELSE false END
                           )) AS publishable
