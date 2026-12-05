@@ -622,3 +622,26 @@ def test_manual_draft_job_preserves_review_and_cannot_publish_new_leads(postgres
     assert {row["id"] for row in db.drafting_queue(10, scope="public")} == {public}
     existing = db.pending_channels(10, sheet_ids=[manual], existing_only=True)
     assert {row["id"] for row in existing} == {manual}
+
+
+@pytest.mark.postgres
+def test_published_qualified_lead_can_be_drafted_after_keyword_is_disabled(postgres):
+    db, _ = postgres
+    keyword = {"id": "older", "niche": "Business", "query": "podcast",
+               "mode": "channel", "target_format": ""}
+    db.keywords([keyword])
+    published, unpublished = ("UC" + letter * 22 for letter in "AB")
+    db.ingest(keyword, [lead(published), lead(unpublished)])
+    db.acknowledge_channels(db.pending_channels(10, sheet_ids=[published], existing_only=True))
+    db.set_manual_emails({published: "fixture@example.com", unpublished: "other@example.com"})
+    db.keywords([])
+
+    candidates = db.drafting_queue(10, scope="manual")
+    assert [(row["id"], row["selection"]) for row in candidates] == [(published, "Excluded")]
+    draft = add_draft(db, published, "fixture@example.com", "historical-match")
+    latest = db.latest_draft(published)
+    assert db.eligible(draft, 7) is None
+    db.import_approvals({draft: {"token": latest["review_token"], "evidence": "Synthetic opt-in"}})
+    assert db.eligible(draft, 7)["id"] == draft
+    db.set_lead_actions({published: "Other"})
+    assert db.eligible(draft, 7) is None
