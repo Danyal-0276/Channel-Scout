@@ -377,6 +377,37 @@ def test_inline_approvals_use_literal_choice_and_same_channel_draft():
         sheets.verified_approvals()
 
 
+    protection["editors"]["domainUsersCanEdit"] = False
+    binding_protection = {
+        "description": "ChannelScout draft bindings",
+        "range": {"sheetId": 7, "startRowIndex": 4, "startColumnIndex": 96, "endColumnIndex": 97},
+        "editors": {"users": ["worker@example.com"]},
+    }
+    metadata = sheets.metadata()
+    metadata["sheets"][0]["protectedRanges"].append(binding_protection)
+    sheets.metadata = lambda: metadata
+    copied_choice = {
+        "userEnteredValue": {"stringValue": "Approved"},
+        "note": "other-channel wrong-draft wrong-token",
+    }
+
+    def protected_cells(*, include_binding):
+        assert include_binding
+        return [
+            [*cells, copied_choice, {"userEnteredValue": {"stringValue": "UC1 current-draft current-token"}}],
+            [*cells, copied_choice, {}],
+            [*cells, copied_choice, {"userEnteredValue": {"stringValue": "other-channel old-draft old-token"}}],
+        ]
+
+    sheets.inline_approval_cells = protected_cells
+    assert sheets.verified_approvals() == [
+        ["current-draft", "current-token", "Approve", INLINE_APPROVAL_EVIDENCE]
+    ]
+    binding_protection["editors"]["users"].append("other@example.com")
+    with pytest.raises(ApiError, match="draft_binding_range_not_protected"):
+        sheets.verified_approvals()
+
+
 def test_protection_is_required_before_approval_reads():
     sheets = Sheets(None, "test-id", None)
     sheets.metadata = lambda: {

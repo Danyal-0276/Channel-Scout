@@ -294,6 +294,8 @@ PRIORITY_FILLS = {
 APPROVAL_HEADERS = ["Draft ID", "Review Token", "Decision", "Eligibility Evidence"]
 INLINE_APPROVAL_HEADER = "Approval"
 INLINE_APPROVAL_PROTECTION = "ChannelScout approval editors"
+INLINE_BINDING_PROTECTION = "ChannelScout draft bindings"
+INLINE_BINDING_COLUMN = 96
 INLINE_APPROVAL_EVIDENCE = (
     "Workbook owner certified recipient eligibility when selecting Approved."
 )
@@ -550,7 +552,25 @@ class Sheets:
             json={"requests": changes},
         )
 
-    def inline_approval_cells(self):
+    def has_protected_bindings(self, leads):
+        protection = next((p for p in leads.get("protectedRanges", [])
+                           if p.get("description") == INLINE_BINDING_PROTECTION), None)
+        if protection is None:
+            return False
+        expected = {"sheetId": leads["properties"]["sheetId"], "startRowIndex": 4,
+                    "startColumnIndex": INLINE_BINDING_COLUMN, "endColumnIndex": INLINE_BINDING_COLUMN + 1}
+        editors = protection.get("editors", {})
+        account = self.token.credential.service_account_email
+        if (protection.get("range") != expected or protection.get("warningOnly")
+                or protection.get("unprotectedRanges") or editors.get("domainUsersCanEdit")
+                or editors.get("groups") or set(editors.get("users", [])) != {account}):
+            raise ApiError("sheets", "draft_binding_range_not_protected")
+        return True
+
+    def inline_approval_cells(self, *, include_binding=False):
+        ranges = ["Leads!AE5:AL"]
+        if include_binding:
+            ranges.append("Leads!CS5:CS")
         data = request(
             self.client,
             "sheets",
@@ -558,16 +578,20 @@ class Sheets:
             self.url,
             headers=self.token.headers(),
             params={
-                "ranges": "Leads!AE5:AL",
+                "ranges": ranges,
                 "fields": "sheets(data(rowData(values(userEnteredValue,note))) )".replace(
                     " ", ""
                 ),
             },
         )
-        return [
-            row.get("values", [])
-            for row in data["sheets"][0]["data"][0].get("rowData", [])
-        ]
+        grids = data["sheets"][0]["data"]
+        approvals = [row.get("values", []) for row in grids[0].get("rowData", [])]
+        if include_binding:
+            bindings = grids[1].get("rowData", [])
+            for index, row in enumerate(approvals):
+                binding = bindings[index].get("values", []) if index < len(bindings) else []
+                approvals[index] = row + [{}] * (8 - len(row)) + [binding[0] if binding else {}]
+        return approvals
 
     def verified_approvals(self):
         tabs = {
@@ -595,13 +619,18 @@ class Sheets:
                 for item in leads.get("protectedRanges", [])
             ):
                 raise ApiError("sheets", "inline_approval_range_not_protected")
+            independent_binding = self.has_protected_bindings(leads)
+            cells = (self.inline_approval_cells(include_binding=True)
+                     if independent_binding else self.inline_approval_cells())
             approvals = []
-            for row in self.inline_approval_cells():
+            for row in cells:
                 if len(row) < 8 or row[7].get("userEnteredValue") != {
                     "stringValue": "Approved"
                 }:
                     continue
-                note = row[7].get("note", "").split()
+                binding = (row[8].get("userEnteredValue", {}).get("stringValue", "")
+                           if independent_binding else row[7].get("note", ""))
+                note = binding.split()
                 channel = row[0].get("userEnteredValue", {}).get("stringValue")
                 if len(note) == 3 and note[0] == channel:
                     approvals.append(

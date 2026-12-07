@@ -4,6 +4,7 @@ from .domain import lead_priority, normalize_email
 from .integrations import (
     ApiError,
     INLINE_APPROVAL_HEADER,
+    INLINE_BINDING_COLUMN,
     LEAD_HEADERS,
     LEAD_LAST,
     RUN_HEADERS,
@@ -87,6 +88,11 @@ def approval_cell(data):
     return cell
 
 
+def binding_cell(data):
+    note = approval_cell(data).get("note")
+    return {"userEnteredValue": {"stringValue": note}} if note else {}
+
+
 def inline_lead_row(
     channel_id, email=INLINE_EMAIL_FORMULA, action=None, *, approval=None
 ):
@@ -124,7 +130,7 @@ def inline_lead_row(
     return {"values": cells}
 
 
-def append_inline_leads(sheets, ids, email_index, *, db=None, approval_rows=None):
+def append_inline_leads(sheets, ids, email_index, *, db=None, approval_rows=None, independent_binding=False):
     missing = [channel for channel in ids if channel not in email_index]
     if not missing:
         return
@@ -139,8 +145,7 @@ def append_inline_leads(sheets, ids, email_index, *, db=None, approval_rows=None
         if t["properties"]["title"] == "Leads"
     )
     archived = db.archived_channels(missing) if db is not None else {}
-    sheets.batch_update(
-        [
+    requests = [
             {
                 "updateCells": {
                     "start": {
@@ -167,8 +172,14 @@ def append_inline_leads(sheets, ids, email_index, *, db=None, approval_rows=None
                     "fields": "userEnteredValue,note",
                 }
             }
-        ]
-    )
+    ]
+    if independent_binding and approval_rows is not None:
+        requests.append({"updateCells": {
+            "start": {"sheetId": sheet_id, "rowIndex": first - 1, "columnIndex": INLINE_BINDING_COLUMN},
+            "rows": [{"values": [binding_cell(approval_rows.get(channel))]} for channel in missing],
+            "fields": "userEnteredValue",
+        }})
+    sheets.batch_update(requests)
     if sheets.rows(f"'Leads'!AE{first}:AE{last}") != [[channel] for channel in missing]:
         raise ApiError("sheets", "projection_verification_failed")
 
@@ -401,6 +412,9 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
         and email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER
         and sheets.rows("'Leads'!AL4") == [[INLINE_APPROVAL_HEADER]]
     )
+    sheet_tab = next((tab for tab in sheets.metadata()["sheets"]
+                      if tab["properties"]["title"] == "Leads"), None) if inline_approval else None
+    independent_binding = bool(sheet_tab and sheets.has_protected_bindings(sheet_tab))
     pending = db.pending_channels(
         limit, sheet_ids=list(lead_index), require_recent_upload=require_recent_upload, existing_only=existing_only,
     )
@@ -419,12 +433,9 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
         updates = []
         approval_updates = []
         if inline_approval:
-            cells = sheets.inline_approval_cells()
-            sheet_id = next(
-                tab["properties"]["sheetId"]
-                for tab in sheets.metadata()["sheets"]
-                if tab["properties"]["title"] == "Leads"
-            )
+            cells = (sheets.inline_approval_cells(include_binding=True)
+                     if independent_binding else sheets.inline_approval_cells())
+            sheet_id = sheet_tab["properties"]["sheetId"]
         for lead in projected:
             index = lead_index[lead["id"]]
             data = lead_row(lead)
@@ -440,9 +451,16 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
                     raise ApiError("sheets", "inline_lead_rows_moved")
                 old = entry[7] if len(entry) >= 8 else {}
                 new = approval_cell(data)
-                if old.get("note") != new.get("note") or not old.get(
-                    "userEnteredValue"
-                ):
+                binding = binding_cell(data)
+                changed = (entry[8].get("userEnteredValue") != binding.get("userEnteredValue")
+                           if independent_binding else old.get("note") != new.get("note"))
+                if changed and independent_binding:
+                    approval_updates.append({"updateCells": {
+                        "start": {"sheetId": sheet_id, "rowIndex": row + 4, "columnIndex": INLINE_BINDING_COLUMN},
+                        "rows": [{"values": [binding]}],
+                        "fields": "userEnteredValue",
+                    }})
+                if changed or not old.get("userEnteredValue"):
                     approval_updates.append(
                         {
                             "updateCells": {
@@ -503,6 +521,7 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
                     if inline_approval
                     else None
                 ),
+                independent_binding=independent_binding,
             )
             if email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER:
                 refresh_lead_action_filter(sheets)
