@@ -178,10 +178,16 @@ def run_sender(db, sheets, gmail, live, cap, days, report, *, window_open=None, 
     actions = 0
     hold = db.delivery_hold(cap) if live else None
     updates = {}
+    accepted = db.accepted_delivery_reasons(candidates)
     for draft_id in db.approval_order(candidates):
         decision = candidates[draft_id]
         if not live and actions >= cap:
             break
+        if reason := accepted.get(draft_id):
+            report[reason] = report.get(reason, 0) + 1
+            if live:
+                updates[draft_id] = None if reason == "already_sent" else reason
+            continue
         if live and window_open is not None and not window_open():
             report["send_window_closed"] = True
             hold = "window_closed"

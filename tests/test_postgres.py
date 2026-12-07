@@ -89,6 +89,10 @@ def test_replay_approvals_and_concurrent_claims(postgres):
     assert db.execute("SELECT status FROM send_attempts").fetchone()["status"] == "Gmail Accepted"
     winner = next(item for item in db.pending_channels(None) if item["draft_id"] == winning_id)
     assert winner["sent_at"] is None  # An operator confirmation does not contain the original send time.
+    losing_id = two_id if winning_id == one_id else one_id
+    assert db.accepted_delivery_reasons([winning_id, losing_id]) == {
+        winning_id: "already_sent", losing_id: "duplicate_recipient",
+    }
     db.import_approvals({})
     assert db.execute("SELECT count(*) AS count FROM approvals WHERE revoked_at IS NOT NULL").fetchone()["count"] == 2
 

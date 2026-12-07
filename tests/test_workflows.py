@@ -535,6 +535,7 @@ def test_sender_is_one_submission_or_dry_run(live, error, expected):
         expire_claims=lambda: 0,
         import_approvals=lambda _: None,
         approval_order=lambda approvals: list(approvals),
+        accepted_delivery_reasons=lambda _: {},
         eligible=lambda *args: draft,
         delivery_hold=lambda cap: None,
         store_delivery_holds=lambda updates: None,

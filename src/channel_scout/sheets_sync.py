@@ -281,6 +281,7 @@ DELIVERY_HOLDS = {
     "gmail_error": "Queued — Gmail error on previous attempt",
     "sender_paused": "Queued — sender paused",
     "ineligible": "Not sent — approval or lead is no longer eligible",
+    "duplicate_recipient": "Not sent — this address already received outreach",
     "sheet_changed": "Not sent — address or draft changed in Sheets",
 }
 
