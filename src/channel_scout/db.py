@@ -498,6 +498,18 @@ class Database:
             (list(draft_ids),),
         )]
 
+    def accepted_delivery_reasons(self, draft_ids):
+        rows = self.execute(
+            """SELECT DISTINCT ON (d.id) d.id, CASE WHEN a.channel_id=d.channel_id THEN 'already_sent'
+                                  ELSE 'duplicate_recipient' END AS reason
+               FROM drafts d JOIN send_attempts a ON a.status='Gmail Accepted'
+                  AND (a.channel_id=d.channel_id OR a.normalized_recipient=d.recipient)
+               WHERE d.id=ANY(%s)
+               ORDER BY d.id, (a.channel_id=d.channel_id) DESC""",
+            (list(draft_ids),),
+        ).fetchall()
+        return {row["id"]: row["reason"] for row in rows}
+
     def delivery_hold(self, cap):
         row = self.execute(
             """SELECT CASE

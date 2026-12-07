@@ -563,7 +563,7 @@ class Sheets:
         account = self.token.credential.service_account_email
         if (protection.get("range") != expected or protection.get("warningOnly")
                 or protection.get("unprotectedRanges") or editors.get("domainUsersCanEdit")
-                or editors.get("groups") or set(editors.get("users", [])) != {account}):
+                or editors.get("groups") or set(editors.get("users", [])) != ({account, self.approval_editor} - {None})):
             raise ApiError("sheets", "draft_binding_range_not_protected")
         return True
 

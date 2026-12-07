@@ -403,6 +403,13 @@ def test_inline_approvals_use_literal_choice_and_same_channel_draft():
     assert sheets.verified_approvals() == [
         ["current-draft", "current-token", "Approve", INLINE_APPROVAL_EVIDENCE]
     ]
+    # Google Sheets preserves the configured owner in a protected range.
+    sheets.approval_editor = "owner@example.com"
+    protection["editors"]["users"].append(sheets.approval_editor)
+    binding_protection["editors"]["users"].append(sheets.approval_editor)
+    assert sheets.verified_approvals() == [
+        ["current-draft", "current-token", "Approve", INLINE_APPROVAL_EVIDENCE]
+    ]
     binding_protection["editors"]["users"].append("other@example.com")
     with pytest.raises(ApiError, match="draft_binding_range_not_protected"):
         sheets.verified_approvals()
@@ -528,6 +535,7 @@ def test_sender_is_one_submission_or_dry_run(live, error, expected):
         expire_claims=lambda: 0,
         import_approvals=lambda _: None,
         approval_order=lambda approvals: list(approvals),
+        accepted_delivery_reasons=lambda _: {},
         eligible=lambda *args: draft,
         delivery_hold=lambda cap: None,
         store_delivery_holds=lambda updates: None,
