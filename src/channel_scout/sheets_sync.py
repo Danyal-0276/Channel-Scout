@@ -524,8 +524,6 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
                 ),
                 independent_binding=independent_binding,
             )
-            if email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER:
-                refresh_lead_action_filter(sheets)
             _, email_index = legacy_email_rows(sheets)
         missing = [[channel] for channel in lead_index if channel not in email_index]
         if missing:
@@ -536,6 +534,8 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
             if sheets.rows(address):
                 raise ApiError("sheets", "manual_email_rows_moved")
             sheets.put(address, missing)
+    if email_rows and email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER:
+        refresh_lead_action_filter(sheets)
     for name, count in (("leads_synced", len(pending)), ("new_leads_published", len(new_leads)),
                         ("existing_leads_updated", len(existing))):
         report[name] = report.get(name, 0) + count

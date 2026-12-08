@@ -35,6 +35,8 @@ services:
         sync: false
       - key: CHANNELSCOUT_OFFER
         sync: false
+      - key: GMAIL_SENDER_EMAIL
+        sync: false
   - type: cron
     name: channelscout-manual-drafts
     runtime: python
@@ -70,6 +72,8 @@ services:
       - key: GROQ_API_KEY
         sync: false
       - key: CHANNELSCOUT_OFFER
+        sync: false
+      - key: GMAIL_SENDER_EMAIL
         sync: false
   - type: cron
     name: channelscout-send
