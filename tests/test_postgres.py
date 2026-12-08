@@ -112,6 +112,21 @@ def test_sheet_archive_keeps_history_and_requires_fresh_approval(postgres):
     assert db.eligible(draft_id, 7)
 
     class ReviewSheet(SheetFixture):
+        filter = {
+            "range": {"sheetId": 1, "startRowIndex": 3, "startColumnIndex": 26},
+            "filterSpecs": [{"columnIndex": 26, "filterCriteria": {
+                "hiddenValues": ["Archive — No reply"],
+            }}],
+        }
+        updates = []
+
+        def metadata(self):
+            return {"sheets": [{"properties": {"title": "Leads", "sheetId": 1},
+                                "basicFilter": self.filter}]}
+
+        def batch_update(self, requests):
+            self.updates.extend(requests)
+
         def rows(self, address, **kwargs):
             if address == "'Leads'!A4:BK4":
                 return [[""] * 26 + ["Lead action"]]
@@ -132,7 +147,10 @@ def test_sheet_archive_keeps_history_and_requires_fresh_approval(postgres):
     assert not reviewed_snapshot(sheet, draft, inline)
     sheet.action = "Archive \u2014 No reply"
     assert not reviewed_snapshot(sheet, draft, approval)
-    import_manual_emails(db, sheet)
+    report = {}
+    sync_sheets(db, sheet, 10, report, existing_only=True)
+    assert report["lead_actions_synced"] == 1
+    assert sheet.updates == [{"setBasicFilter": {"filter": sheet.filter}}]
     assert db.archived_channels([channel]) == {channel: "No reply"}
     assert db.drafting_queue(10, refresh=True) == []
     assert db.eligible(draft_id, 7) is None
