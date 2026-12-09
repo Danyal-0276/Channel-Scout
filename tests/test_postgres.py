@@ -647,23 +647,29 @@ def test_manual_draft_job_preserves_review_and_cannot_publish_new_leads(postgres
 
 
 @pytest.mark.postgres
-def test_published_qualified_lead_can_be_drafted_after_keyword_is_disabled(postgres):
+def test_published_leads_can_be_drafted_and_sent_after_discovery_exclusion(postgres):
     db, _ = postgres
     keyword = {"id": "older", "niche": "Business", "query": "podcast",
                "mode": "channel", "target_format": ""}
     db.keywords([keyword])
-    published, unpublished = ("UC" + letter * 22 for letter in "AB")
-    db.ingest(keyword, [lead(published), lead(unpublished)])
-    db.acknowledge_channels(db.pending_channels(10, sheet_ids=[published], existing_only=True))
+    published, unpublished, public = ("UC" + letter * 22 for letter in "ABC")
+    db.ingest(keyword, [lead(published), lead(unpublished),
+                        {**lead(public), "public_email": "public@example.com"}])
+    db.acknowledge_channels(db.pending_channels(10, sheet_ids=[published, public], existing_only=True))
     db.set_manual_emails({published: "fixture@example.com", unpublished: "other@example.com"})
+    db.execute("UPDATE channel_matches SET selection='Excluded'")
     db.keywords([])
 
     candidates = db.drafting_queue(10, scope="manual")
     assert [(row["id"], row["selection"]) for row in candidates] == [(published, "Excluded")]
+    assert {row["id"] for row in db.drafting_queue(10, scope="existing")} == {published, public}
     draft = add_draft(db, published, "fixture@example.com", "historical-match")
     latest = db.latest_draft(published)
     assert db.eligible(draft, 7) is None
     db.import_approvals({draft: {"token": latest["review_token"], "evidence": "Synthetic opt-in"}})
     assert db.eligible(draft, 7)["id"] == draft
+    assert {row["id"] for row in db.drafting_queue(10, scope="existing")} == {public}
     db.set_lead_actions({published: "Other"})
     assert db.eligible(draft, 7) is None
+    db.set_lead_actions({public: "No email"})
+    assert not db.drafting_queue(10, scope="existing")

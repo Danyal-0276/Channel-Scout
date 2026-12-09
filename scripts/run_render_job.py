@@ -56,7 +56,7 @@ def main():
             return run_cli(["send-approved", "--scheduled"])
         if args.job == "manual-drafts":
             results = [
-                run_cli(["draft", "--prepare-cycle", "--scope", "manual"]),
+                run_cli(["draft", "--prepare-cycle", "--scope", "existing"]),
                 run_cli(["sync-sheets", "--drain", "--existing-only"]),
             ]
         else:

@@ -48,8 +48,8 @@ def parser():
     )
     draft.add_argument("--prepare-cycle", action="store_true",
                        help="Process ready email contacts before the limited research batch")
-    draft.add_argument("--scope", choices=("all", "public", "manual"), default="all",
-                       help="Limit drafting to manually entered addresses or other contacts")
+    draft.add_argument("--scope", choices=("all", "public", "manual", "existing"), default="all",
+                       help="Limit drafting to public, manual, or published leads with an email")
     sheet_sync = commands.add_parser("sync-sheets")
     sheet_sync.add_argument("--existing-only", action="store_true",
                             help="Update existing Leads only without publishing new channels")
@@ -249,7 +249,7 @@ def scheduled(args, db, settings, client):
             if args.scope != "public":
                 report["manual_emails_changed"] = import_manual_emails(db, sheets)
             youtube = None
-            if args.scope == "manual" and settings.get("YOUTUBE_API_KEY"):
+            if args.scope in {"manual", "existing"} and settings.get("YOUTUBE_API_KEY"):
                 cap = settings.integer("YOUTUBE_GENERAL_BUDGET", 9000, 1, 1000000)
                 youtube = YouTube(client, settings.require("YOUTUBE_API_KEY"), lambda bucket: db.reserve(bucket, cap))
             run_drafting(
