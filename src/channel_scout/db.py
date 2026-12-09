@@ -11,13 +11,8 @@ from psycopg.types.json import Jsonb
 from .integrations import ApiError, INLINE_APPROVAL_EVIDENCE
 
 
-# Outreach can continue after a published lead's discovery match ages out.
-_OUTREACH_QUALIFIED = """(c.selection='Qualified' OR (
-    c.sheet_synced>0 AND EXISTS (
-        SELECT 1 FROM channel_matches prior
-        WHERE prior.channel_id=c.id AND prior.selection='Qualified'
-    )
-))"""
+# Discovery filters govern admission. Published leads remain available for outreach.
+_OUTREACH_LEAD = "(c.selection='Qualified' OR c.sheet_synced>0)"
 
 
 class Database:
@@ -293,11 +288,15 @@ class Database:
 
     def drafting_queue(self, limit, refresh=False, *, contact_ready=None, scope="all"):
         return self.execute(
-            f"""SELECT c.* FROM channels c WHERE {_OUTREACH_QUALIFIED} AND c.archive_reason IS NULL
+            f"""SELECT c.* FROM channels c WHERE {_OUTREACH_LEAD} AND c.archive_reason IS NULL
                AND metadata_at>now()-interval '29 days'
                AND (draft_due<=now() OR (%s AND draft_status='Pending Approval'))
                AND contact_status<>'Invalid manual email'
+               AND (c.selection='Qualified' OR contact_status IN ('Manual contact','Verified public contact'))
                AND CASE %s WHEN 'manual' THEN contact_status='Manual contact' AND draft_status<>'Pending Approval'
+                           WHEN 'existing' THEN c.sheet_synced>0 AND contact_email IS NOT NULL
+                               AND contact_status IN ('Manual contact','Verified public contact')
+                               AND draft_status<>'Pending Approval'
                            WHEN 'public' THEN contact_status<>'Manual contact' ELSE true END
                AND NOT EXISTS (SELECT 1 FROM send_attempts s WHERE s.channel_id=c.id AND s.status<>'Rejected')
                AND (%s::boolean IS NULL OR
@@ -418,7 +417,7 @@ class Database:
                ) sheet
                WHERE (NOT %s AND (NOT %s OR sheet.present) AND (sheet.present IS NULL OR sheet.present OR sheet.publishable)
                       AND (c.sheet_synced<c.sheet_revision OR (NOT sheet.present AND sheet.publishable)))
-                  OR (%s AND {_OUTREACH_QUALIFIED} AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
+                  OR (%s AND {_OUTREACH_LEAD} AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
                       AND c.draft_status='Pending Approval' AND c.contact_status IN ('Verified public contact','Manual contact')
                       AND c.contact_email=d.recipient AND s.status IS NULL)
                ORDER BY (s.status IS NOT NULL OR d.delivery_hold IS NOT NULL) DESC,
@@ -543,7 +542,7 @@ class Database:
             f"""SELECT d.*,c.contact_status FROM drafts d JOIN approvals a ON a.draft_id=d.id
                JOIN channels c ON c.id=d.channel_id
                WHERE d.id=%s AND a.revoked_at IS NULL AND a.approved_at>now()-(%s*interval '1 day')
-               AND {_OUTREACH_QUALIFIED} AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
+               AND {_OUTREACH_LEAD} AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
                AND (c.archive_updated_at IS NULL OR d.created_at>c.archive_updated_at)
                AND c.contact_email=d.recipient AND c.contact_status IN ('Verified public contact','Manual contact')
                AND c.draft_status='Pending Approval'

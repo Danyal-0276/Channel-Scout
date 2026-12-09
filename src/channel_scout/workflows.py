@@ -739,7 +739,7 @@ def run_drafting(
         datetime.now(timezone.utc),
         sender_name=sender_name, personalized=personalized,
     )
-    if scope == "manual" or cycle_deadline is None:
+    if scope in {"manual", "existing"} or cycle_deadline is None:
         leads = db.drafting_queue(limit, refresh, scope=scope)
     else:
         ready = db.drafting_queue(None, refresh, contact_ready=True, scope=scope)
