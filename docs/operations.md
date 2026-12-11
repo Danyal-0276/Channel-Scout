@@ -54,11 +54,30 @@ The sender processes one message at a time and defaults to at most five attempts
 
 `setup-sheets` adds Settings as the first tab. Edit the yellow value cells to change the sender sign-off, offer, call to action or job toggles. Individual search criteria remain on Keywords. Setting a job to No pauses that job at its next start. Existing drafts retain their review versions until a new draft is produced. Use `draft --refresh` to reconsider pending drafts when you change the outreach profile.
 
+### Paste new leads and handle duplicates
+
+From **Settings**, open **Paste new leads** to jump to the yellow cells on **Leads**. Use **Paste values only** and leave one channel per row.
+
+| Column | Example | What the operator provides |
+| --- | --- | --- |
+| **CV · Channel name** | Trailside Studio | The channel's YouTube display name. A YouTube reference can identify the channel when the name is unknown. |
+| **CW · Outreach email** | `hello@example.com` | One complete address. Required. |
+| **CX · Niche** | Travel | Optional. ChannelScout uses a public YouTube topic when available. Otherwise the result can appear as **Uncategorized**. |
+| **CY · YouTube link or @handle** | `@TrailsideStudio` | A channel link, handle, video link, or channel ID. Supply one if ChannelScout cannot confirm a name match. |
+| **CZ · Import status** | `Registered — see Leads after sync` | Leave blank. The hourly job writes the result. |
+
+- **Registered — see Leads after sync.** Find the purple **Added by Abdullah** label in Leads and Outreach after the hourly run. ChannelScout looks up the channel, public statistics and recent uploads, then prepares a personalized draft when evidence supports it.
+- **Already in Leads or archived.** Open the original **Leads** row. Add or correct an address in **Outreach email (AK)**. The next hourly run checks the new address and prepares a new draft. When it shows **Pending Approval**, review the recipient and draft in Outreach, then select **Approved** on the original row. Repeating the same paste keeps the existing row and approval.
+- **Archived lead.** Use the **Lead action** filter to show archived rows. Select **Active** on the original row if you want to contact that channel again. Review and approve its new draft before sending.
+- **Input needs attention.** Correct an invalid address or add a YouTube reference if ChannelScout could not identify the channel. If YouTube is temporarily unavailable, the job retries during a later run.
+
+To install the paste area on a supported workbook, apply migration 006 and run `python scripts/configure_manual_intake.py` with that workbook's configured Sheets credentials.
+
 ### Cloud deployment for the nightly schedule
 
 Keep the existing Supabase database and Google Sheet. Deploy three jobs. The preparation job runs `python -m channel_scout.cli discover --rolling`, `python -m channel_scout.cli draft --prepare-cycle --scope public`, and `python -m channel_scout.cli sync-sheets --drain` in order. It checks for sheet edits during sync. Verified public contacts run ahead of the limited research batch. The job logs drafts created, leads published, rows updated, and work deferred by the cycle time budget. Attempt drafting and sync after a recoverable discovery error, and return a failure status if any command fails. The hourly drafting job runs at 10 minutes past the hour. It processes explicitly pasted leads and drafts for active leads using either a manually entered address or a verified public address. Later changes to keyword matches or discovery scores leave published Leads available for drafting and approval-based sending. The job shares database locks with preparation and sheet sync. Suspend channelscout-prepare to pause automatic discovery independently. Use Prepare outreach drafts = No in Settings to pause drafting across both jobs. The sender runs `python -m channel_scout.cli send-approved --scheduled`.
 
-On the client workbook, open **Paste new leads** from Settings. Paste values in the yellow columns on Leads. Provide one address and a channel link, handle, video link, channel ID, or name. Niche is optional. An uncertain name match asks for a link. A repeated paste leaves the existing row and approval in place. Imported channels appear in purple with **Added by Abdullah** in Leads and Outreach. Review the draft in Outreach and approve the current recipient and copy on Leads. To set up the paste area on the supported workbook layout, apply migration 006 and run `python scripts/configure_manual_intake.py` using that workbook's configured Sheets credentials.
+The hourly job runs `draft --prepare-cycle --scope existing --intake` followed by `sync-sheets --drain --existing-only --publish-intake`. Its sync can publish explicitly pasted channels while automatic discovery is suspended. The Run Log shows whether it checked the paste area and whether entries were registered, deferred, or needed input.
 
 - **Render.** Deploy [the Blueprint](../render.yaml) in the client-owned workspace. Use a separate workspace for personal projects. It defines three Singapore cron jobs using the smallest compute plan. Preparation runs every 20 minutes. Sending checks every five minutes during 1:00–2:00 a.m. Pakistan time. [Render Cron Jobs](https://render.com/docs/cronjobs)
 - **Cloud Run.** Build one Python container and deploy it as two Cloud Run Jobs. Use Cloud Scheduler in `Asia/Karachi` with `*/20 * * * *` and `*/5 1 * * *`. Cloud Run Jobs bill for at least one minute per execution. Measure real runtimes against the free allowance. [Cloud Run pricing](https://cloud.google.com/run/pricing) · [Cloud Scheduler pricing](https://cloud.google.com/scheduler/pricing)
