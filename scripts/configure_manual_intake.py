@@ -12,6 +12,52 @@ from channel_scout.manual_intake import (
 )
 
 
+PASTE_EXAMPLE_RANGE = "'Settings'!A99:C107"
+PASTE_EXAMPLE_ROWS = [
+    ["Paste example and duplicate leads"],
+    ["CV — Channel name", "Trailside Studio", "Use the name shown on YouTube. These examples are placeholders."],
+    ["CW — Outreach email", "hello@example.com", "Required. Paste one complete address."],
+    ["CX — Niche", "Travel", "Optional. Leave blank if you do not know the niche."],
+    ["CY — YouTube link or @handle", "@TrailsideStudio", "A channel link, handle, video link, or channel ID helps identify the correct channel."],
+    ["CZ — Import status", "Leave blank", "ChannelScout fills this in. A successful paste shows Registered — see Leads after sync."],
+    ["Already in Leads or archived", "Use the original Leads row", "ChannelScout keeps the existing row and its approval. To add or correct an address, enter it in Outreach email (AK) on that row."],
+    ["After changing an address", "Review and approve the new draft", "Wait for Pending Approval, review the new recipient and message in Outreach, then select Approved on the original Leads row."],
+    ["If the lead is archived", "Restore it only if you want to contact it", "Use the Lead action filter to show archived rows and choose Active on the original row."],
+]
+
+
+def configure_paste_example(sheets, sheet_id):
+    rows = sheets.rows(PASTE_EXAMPLE_RANGE, params={"valueRenderOption": "FORMULA"})
+    if rows == PASTE_EXAMPLE_ROWS:
+        return
+    if rows:
+        raise ValueError("The Settings example range already contains data")
+    cells = [{"values": [{"userEnteredValue": {"stringValue": value}} for value in row]}
+             for row in PASTE_EXAMPLE_ROWS]
+    sheets.batch_update([
+        {"updateCells": {"start": {"sheetId": sheet_id, "rowIndex": 98, "columnIndex": 0},
+                         "rows": cells, "fields": "userEnteredValue"}},
+        {"repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 98, "endRowIndex": 99,
+                      "startColumnIndex": 0, "endColumnIndex": 3},
+            "cell": {"userEnteredFormat": {"backgroundColor": {"red": 0.12, "green": 0.20, "blue": 0.33},
+                                             "textFormat": {"bold": True, "foregroundColor": {"red": 1, "green": 1, "blue": 1}}}},
+            "fields": "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat",
+        }},
+        {"repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 99, "endRowIndex": 107,
+                      "startColumnIndex": 0, "endColumnIndex": 3},
+            "cell": {"userEnteredFormat": {"wrapStrategy": "WRAP", "verticalAlignment": "TOP"}},
+            "fields": "userEnteredFormat.wrapStrategy,userEnteredFormat.verticalAlignment",
+        }},
+        {"autoResizeDimensions": {"dimensions": {
+            "sheetId": sheet_id, "dimension": "ROWS", "startIndex": 98, "endIndex": 107,
+        }}},
+    ])
+    if sheets.rows(PASTE_EXAMPLE_RANGE) != PASTE_EXAMPLE_ROWS:
+        raise ValueError("Could not verify the Settings paste example")
+
+
 def configure(sheets):
     tabs = request(
         sheets.client, "sheets", "GET", sheets.url, headers=sheets.token.headers(),
@@ -26,7 +72,8 @@ def configure(sheets):
         raise ValueError("Expected the ChannelScout layout with the paste area below the Leads filter")
     installed = lead_grid["columnCount"] >= 105 and intake_ready(sheets)
     if installed:
-        print("Paste area already configured.")
+        configure_paste_example(sheets, settings_id)
+        print("Paste area and Settings example verified.")
         return
     if lead_grid["columnCount"] != 97 or sheets.rows("'Outreach'!L4:L2500"):
         raise ValueError("Paste or Outreach source columns already contain data")
@@ -148,7 +195,8 @@ def configure(sheets):
     assert sheets.rows("'Leads'!CT4") == [["Lead source"]]
     assert sheets.rows("'Outreach'!L4") == [["Lead source"]]
     assert sheets.rows("'Settings'!A92") == [["Paste new leads into ChannelScout"]]
-    print("Paste area, settings, and source labels verified.")
+    configure_paste_example(sheets, settings_id)
+    print("Paste area, Settings example, and source labels verified.")
 
 
 if __name__ == "__main__":

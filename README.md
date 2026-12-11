@@ -23,16 +23,17 @@
   <a href="#scout-project-docs">Project docs</a>
 </p>
 
-ChannelScout searches YouTube using keywords and filters from Google Sheets. It prioritizes leads with public business emails, keeps qualified channels available for manual contact research, and drafts personalized outreach from channel evidence. PostgreSQL stores channel IDs, draft versions, approvals, and send history.
+ChannelScout finds YouTube leads through keyword searches and accepts channels pasted into Google Sheets. It prioritizes leads with public business emails and drafts personalized outreach from channel evidence. PostgreSQL stores channel IDs, draft versions, approvals, and send history.
 
 <a name="scout-workbook"></a>
 <h2 align="center">Workbook guide</h2>
 
 | Tab | What to do |
 | --- | --- |
-| `Settings` | Edit the sender name, video editing offer, and call to action. Use the **Yes / No** controls to pause discovery or drafting at the next run. |
+| `Settings` | Open **Paste new leads** and find input examples. Edit the sender profile and use the **Yes / No** controls to pause discovery or drafting. |
 | `Keywords` | Enter a niche and one or more search phrases on the same row. Adjust geography, subscriber bounds, search mode, and other filters per row. |
-| `Leads` | Review channel details, qualification, contact source, and draft. In the review layout, enter a missing address directly in **Outreach email**. |
+| `Leads` | Paste a new channel in the yellow intake cells. On an existing row, enter a missing or corrected address in **Outreach email (AK)**. |
+| `Outreach` | Read personalized drafts, see delivery status, and find manually imported channels using the purple **Added by Abdullah** label. |
 | **Approval** in `Leads` | Review the address, subject, and body. Choose **Approved** beside **Outreach email** when the recipient requested or opted in to the outreach. Choose **Not approved** to withdraw approval. |
 | `Run Log` | Check raw search hits, unique channels, new leads, contacts found, and job outcomes. |
 
@@ -41,6 +42,18 @@ ChannelScout searches YouTube using keywords and filters from Google Sheets. It 
 **Email source.** In the **Outreach email** cell, green marks an address found by ChannelScout and yellow marks a manually entered address. A valid manually entered address is read on the next drafting run. ChannelScout uses channel evidence to personalize the message when available and can use a short template for manual contacts when a grounded draft is unavailable.
 
 **Archive a lead.** In **Lead action**, choose **Archive — No email**, **Archive — No reply**, or **Archive — Other**. The next Sheets sync hides it from the default Leads view and saves the reason in PostgreSQL. The channel ID and outreach history are retained to prevent the same channel from returning as a new lead. Archived leads are skipped for drafting and sending. To restore one, show archive values using the column filter, select **Active**, then hide the archive values again. Any future send needs a fresh draft and approval. Use **Lead action** to archive and keep the sheet row intact.
+
+### Paste a lead
+
+In **Settings**, open **Paste new leads**. Use **Paste values only** and enter one channel per row. Replace these example values with the lead's details.
+
+| CV · Channel name | CW · Outreach email | CX · Niche | CY · YouTube link or @handle | CZ · Import status |
+| --- | --- | --- | --- | --- |
+| Trailside Studio | `hello@example.com` | Travel | `@TrailsideStudio` | Leave blank. ChannelScout fills this in. |
+
+An address and a channel name or YouTube reference are required. The niche is optional. A link or handle is the fastest way to confirm the channel. The hourly job checks the paste area at **:10 Pakistan time**, looks up recent public uploads, and prepares a draft for review. Imported channels have a purple **Added by Abdullah** label in Leads and Outreach.
+
+If **Import status** shows **Already in Leads or archived**, use the original lead row. Add or correct the address in **Outreach email (AK)**. A changed address needs a new draft and a fresh approval. To work an archived lead again, show it using the **Lead action** filter and choose **Active**. [Operator instructions](docs/operations.md#paste-new-leads-and-handle-duplicates)
 
 ### Keyword fields
 
@@ -64,11 +77,14 @@ See the location guide for examples and how the job evaluates the creator’s st
 flowchart LR
     K["Sheets: Settings and Keywords"] --> D["LangGraph: discovery"]
     Y["YouTube Data API"] --> D
+    T["Sheets: Paste new leads"] --> I["Hourly channel lookup"]
+    Y --> I
+    I --> P
     D --> P[("PostgreSQL")]
     P --> W["LangGraph: contact lookup and drafting"]
     W <--> M["Groq or local Ollama"]
     W --> P
-    P --> L["Sheets sync: Leads and Run Log"]
+    P --> L["Sheets sync: Leads, Outreach, and Run Log"]
     L --> R["Human review in Sheets"]
     R --> A["Protected Approval dropdown in Leads"]
     A --> S["Scheduled sender"]
@@ -77,7 +93,7 @@ flowchart LR
     L -->|Manual email and archive inputs| W
 ```
 
-1. **Discover and qualify.** The discovery job reads enabled keyword rows and uses YouTube metadata to apply subscriber, geography, and activity rules. It stores one record per YouTube channel ID and retains separate keyword matches. New leads require at least one public upload in the previous 90 days. Shorts and long-form uploads both count.
+1. **Collect leads.** Automatic discovery applies keyword, subscriber, geography, and activity filters. It requires at least one public upload in the previous 90 days and counts Shorts and long-form uploads. The hourly job looks up explicitly pasted channels independently of discovery. Both paths use one database record per YouTube channel ID.
 2. **Find contact evidence.** ChannelScout checks public channel descriptions. For qualifying channels it can also look for a consistent business address across recent video descriptions, or check configured creator-owned contact sites. It keeps the source URL and leaves ambiguous or missing addresses for review.
 3. **Draft and validate.** The model gets a system prompt, the editing offer, and short channel-specific evidence. It writes the subject and body or abstains. Python validates the structured output and references. Search, qualification, and sending use application rules.
 4. **Review and send.** The owner reviews the recipient, subject, and body, then selects **Approved** beside **Outreach email** in the Leads review layout. The approval is tied to that draft version. A changed recipient or draft version needs fresh approval. With live sending enabled, eligible drafts can send during the **1:00–2:00 a.m. Pakistan time** window. A publicly listed address provides contact evidence. Sending additionally requires eligibility for the planned outreach.
@@ -123,17 +139,18 @@ Once the database and credentials are configured, run this discovery-to-draft ch
 <a name="scout-deployment"></a>
 <h2 align="center">Scheduling and deployment</h2>
 
-- **Preparation runs every 20 minutes.** The sequence is `discover --rolling`, `draft`, then `sync-sheets`. Rolling discovery checks one due keyword on most runs and two at selected times. The number of new leads depends on quota, keyword matches, filters, and already-known channels.
+- **Preparation runs every 20 minutes when enabled.** The sequence is `discover --rolling`, `draft --prepare-cycle --scope public`, then `sync-sheets --drain`. The number of new leads depends on quota, keyword matches, filters, and already-known channels.
+- **Hourly drafting runs at :10 Pakistan time.** The job checks pasted leads and prepares drafts for existing leads with manual or verified public addresses. It can run while preparation is suspended.
 - **Sender checks run during the nightly window.** `send-approved --scheduled` checks every five minutes from **1:00 to 1:55 a.m. Pakistan time** in the documented schedule, within the 1:00–2:00 a.m. window enforced in code. Approval queues an eligible draft for that window.
-- **Cloud setup uses two scheduled jobs.** The preparation job and sender can run on Render Cron Jobs, Cloud Run Jobs with Cloud Scheduler, or Railway, with PostgreSQL on Supabase. Google Sheets is the operator interface. The jobs use the Python CLI and require no web server. Windows Task Scheduler is also available when the PC is on and signed in. [Deployment and job schedules](docs/operations.md#cloud-deployment-for-the-nightly-schedule)
+- **The Render Blueprint defines three cron jobs.** Preparation, hourly drafting, and sending share PostgreSQL on Supabase and use Google Sheets as the operator interface. The jobs run the Python CLI. [Deployment and job schedules](docs/operations.md#cloud-deployment-for-the-nightly-schedule)
 
 <h2 align="center">Project layout and verification</h2>
 
 | Path | What’s there |
 | --- | --- |
 | [`src/channel_scout/`](src/channel_scout/) | CLI, LangGraph workflows, API clients, Sheets sync, and delivery rules |
-| [`migrations/`](migrations/) | PostgreSQL schema and versioned updates, including lead archiving |
-| [`scripts/`](scripts/) | Credential setup, Windows scheduling, approval menu, and model evaluation |
+| [`migrations/`](migrations/) | PostgreSQL schema and versioned updates, including archiving and pasted-lead tracking |
+| [`scripts/`](scripts/) | Workbook setup, Render and Windows jobs, approval menu, and model evaluation |
 | [`tests/`](tests/) and [`evals/`](evals/) | Regression tests and synthetic drafting cases |
 | [`assets/branding/`](assets/branding/) | ChannelScout mascot artwork |
 | [`docs/`](docs/) | Operations, location rules, and architecture |

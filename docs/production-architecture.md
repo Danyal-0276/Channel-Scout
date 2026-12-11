@@ -2,26 +2,29 @@
 
 ## 1. Architecture and current state
 
-Run two small LangGraph workflows from scheduled Python jobs. Use PostgreSQL for durable work, approvals, and send history. Use Google Sheets for keyword entry, draft review, and status. Run Gmail submission as a separate Python job with its own credentials. A CLI and Windows Task Scheduler cover the first release. Add an HTTP service only when a separate client or webhook needs it.
+Run the LangGraph discovery and drafting workflows from scheduled Python jobs. PostgreSQL stores leads, approvals, and send history. Google Sheets handles keyword entry, pasted leads, draft review, and status. Gmail submission runs as a separate Python job with its own credentials. The hosted setup uses Render Cron Jobs and Supabase PostgreSQL.
 
 ```mermaid
 flowchart LR
     K["Sheets · Keywords"] --> D["LangGraph · Discovery"]
     Y["YouTube Data API"] <--> D
+    I["Sheets · Paste new leads"] --> J["Hourly channel lookup"]
+    Y --> J
+    J --> P
     D --> P[("PostgreSQL · channel_scout")]
     P --> W["LangGraph · Contact and drafting"]
     C["Permitted creator pages"] --> W
     W <--> M["Groq GPT-OSS 20B · optional evaluated fallback"]
     W --> P
-    P --> X["Sheets sync · Leads and Run Log"]
+    P --> X["Sheets sync · Leads, Outreach, and Run Log"]
     X --> H["Human reviews exact draft"]
-    H --> A["Sheets · reviewer-only Approvals tab"]
+    H --> A["Sheets · protected Leads approval"]
     A --> S["Deterministic send job"]
     P <--> S
     S --> G["Gmail API · send-only OAuth"]
 ```
 
-**Current state.** The graphs, CLI, sender and migration are implemented. Fixture tests cover database concurrency, review decisions, and ambiguous responses. The local database is migrated, and Groq passed a live synthetic drafting evaluation. The Google spreadsheet has been shared with the service account. The live Sheets pipeline requires that account's JSON credential. Gmail remains paused and dry-run. See the [operator runbook](operations.md) for setup and release checks.
+**Current state.** Render runs separate preparation, hourly drafting, and sending jobs. The workbook uses a service account for sync and protected approvals on Leads. The sender requires live mode and an enabled sender switch before it can use Gmail. Tests cover pasted-lead retries, duplicate prevention, draft projection, and approval-bound sending. [Operator runbook](operations.md)
 
 **Why these boundaries.** LangGraph nodes can re-execute on retry or resume, and their checkpoints cannot roll back calls to Gmail. Keep replay-safe work in the graphs and use Postgres to control consequential actions. The initial jobs can restart from DB work records. Add a LangGraph PostgreSQL checkpointer if you later need to resume within a graph, and store only identifiers and small status metadata in checkpoints. The GitHub issue is a reported failure mode that informs the test suite. LangGraph's official retry semantics are the design basis. [LangGraph fault tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance) · [LangGraph persistence](https://docs.langchain.com/oss/python/langgraph/persistence) · [LangGraph issue #9185](https://github.com/langchain-ai/langgraph/issues/9185) · [Anthropic engineering workflow patterns](https://www.anthropic.com/research/building-effective-agents)
 
@@ -29,12 +32,18 @@ flowchart LR
 
 | Entry point | Schedule and responsibility |
 | --- | --- |
-| `discover` | Every 15 minutes, read enabled keyword rows. Queue new or materially edited keyword/filter combinations. Revisit unchanged enabled keywords daily as quota allows. |
-| `draft` | Every 15 minutes, process a bounded batch of qualified leads from Postgres. Finish with a validated draft, missing contact, retry scheduled, or review required. |
+| `discover --rolling` | Preparation checks due keyword searches every 20 minutes when enabled. It then drafts for public contacts and syncs the results. |
+| `draft --prepare-cycle --scope existing --intake` | Hourly at :10 Pakistan time, look up pasted channels and draft for active leads with manual or verified public contacts. |
 | `sync-sheets` | Run after a job or on its own schedule. Project current Postgres state to Sheets and retry failed projections independently. |
-| `send-approved` | Initially manual with dry-run. Schedule independently after release gates pass. Read reviewer decisions, validate current evidence and approval, and submit eligible messages. |
+| `send-approved --scheduled` | Every five minutes from 1:00 to 1:55 a.m. Pakistan time, validate protected review decisions and submit eligible messages. |
 
-Windows Task Scheduler should use the project working directory, prevent overlapping instances of the same task, and run missed tasks when the PC is available. Use a PostgreSQL job lock for manual and scheduled overlaps. Give work items a bounded execution window, attempt count, next eligible time, and recorded outcome. A spreadsheet edit starts no process by itself. With a running PC, successful polling, and quota available, a new keyword is normally picked up within one polling interval. Existing leads and in-flight sends stay auditable when a keyword is disabled. Discovery stops scheduling new work for that keyword.
+Each job uses PostgreSQL locks and a bounded run window. The hourly job polls for pasted channels and contact edits independently of preparation. Disabling a keyword changes future searches. Leads already in the workbook remain available for drafting and approval-based outreach.
+
+### Pasted lead intake
+
+The hourly job resolves a pasted channel or video reference through the YouTube Data API. For name searches, it requires a unique exact title with supporting address or niche evidence. It inserts at most one lead per canonical YouTube channel ID. Migration 006 adds an import key and an optional manually supplied niche to the channel record. The import key lets a later run recognize a completed registration if the Sheets receipt failed.
+
+The hourly sync projects those channel records into the existing Leads tab and publishes the draft and source label to Outreach. An existing channel keeps its original recipient and approval until the operator edits its lead row. Every newly prepared draft goes through the same protected approval check before it can enter the send queue. [Pasted-lead instructions](operations.md#paste-new-leads-and-handle-duplicates)
 
 ### Discovery graph
 
@@ -76,7 +85,7 @@ Report raw search hits, unique channels checked, qualified, needs review, exclud
 
 Extend the schema in the [implementation plan](implementation-plan.md) with durable scheduled work and a small Sheet projection queue. Commit lead/draft/send changes and their pending Sheet projection in the same DB transaction. A projector reads current DB state, updates only owned columns, and reconciles after ambiguous writes before creating any row again. Protect application-owned tab structure, use stable record IDs, forbid destructive sorting of data rows by the worker, and test rearranged rows. Google Sheets batch operations can apply atomically within a spreadsheet but cannot share a transaction with Postgres. Use a durable outbox to bridge that gap. [Google Sheets batchUpdate](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/batchUpdate) · [Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
-**Approval surface.** Add an `Approvals` tab before enabling the sender. The owner configures strict protected approval cells and excludes the service account from editing them. The review surface shows the exact recipient, subject, body, draft ID, and a review token bound to the immutable snapshot. The reviewer enters that draft ID/token and explicitly selects approve or revoke in the protected tab. The sender validates the tab identity, protection, and expected reviewer access before trusting a decision. Check that the current review snapshot matches the database version and reject missing or contradictory decisions. Import each distinct decision idempotently. Never refresh an approval's expiration because it reappears on a later poll. The single-reviewer pilot trusts the protected input controlled by the designated owner. Multiple reviewers require authenticated per-person records. Test the actual service account cannot write the approval cells before going live. [Google Sheets protected ranges](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/sheets#ProtectedRange)
+**Approval surface.** In the hosted workbook, Abdullah reviews the recipient and copy, then selects **Approved** in the protected Leads dropdown. The application writes a protected binding for the current channel, draft ID, and review token when projecting the draft. The sender verifies the workbook protections and compares the reviewed recipient and content with the stored draft before claiming a send. Approval imports are idempotent and repeated reads keep the original approval timestamp. The separate protected **Approvals** tab is available for legacy workbook layouts. [Operator approval procedure](operations.md#owner-approval-and-sending)
 
 **Send eligibility.** Require an active current approval, a matching immutable payload, unexpired approval, a valid recipient with recorded outreach eligibility, no suppression, explicit live-mode opt-in, and remaining campaign capacity. A public address is source evidence, not recipient consent. Use consumer Gmail only for contacts who opted in or otherwise solicited the specific type of outreach. Honor opt-outs and keep follow-ups out of the first release. Use a proposed seven-day approval expiry and a five-message daily pilot cap, both configurable. [Gmail program policies](https://support.google.com/mail/answer/16734397) · [Gmail authorization scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
 
