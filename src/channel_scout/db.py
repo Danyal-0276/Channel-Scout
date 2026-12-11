@@ -10,7 +10,6 @@ from psycopg.types.json import Jsonb
 
 from .integrations import ApiError, INLINE_APPROVAL_EVIDENCE
 
-
 # Discovery filters govern admission. Published leads remain available for outreach.
 _OUTREACH_LEAD = "(c.selection='Qualified' OR c.sheet_synced>0)"
 
@@ -266,8 +265,9 @@ class Database:
         ).rowcount
 
     def register_manual_lead(self, channel_id, metadata, email, niche, intake_key):
-        return self.execute(
-            """INSERT INTO channels (
+        return (
+            self.execute(
+                """INSERT INTO channels (
                    id,metadata,metadata_at,selection,selection_reason,contact_email,contact_status,
                    manual_niche,manual_intake_key
                )
@@ -277,8 +277,10 @@ class Database:
                      SELECT 1 FROM send_attempts WHERE normalized_recipient=%s AND status<>'Rejected'
                  )
                ON CONFLICT DO NOTHING RETURNING id""",
-            (channel_id, Jsonb(metadata), email, niche, intake_key, email, email),
-        ).fetchone() is not None
+                (channel_id, Jsonb(metadata), email, niche, intake_key, email, email),
+            ).fetchone()
+            is not None
+        )
 
     def set_lead_actions(self, actions):
         if not actions:
@@ -399,8 +401,16 @@ class Database:
             ).fetchall()
             self.recompute_selection([row["channel_id"] for row in aged])
 
-    def pending_channels(self, limit, *, export=False, sheet_ids=None, require_recent_upload=False,
-                         existing_only=False, manual_inline_ids=None):
+    def pending_channels(
+        self,
+        limit,
+        *,
+        export=False,
+        sheet_ids=None,
+        require_recent_upload=False,
+        existing_only=False,
+        manual_inline_ids=None,
+    ):
         return self.execute(
             f"""SELECT c.*, d.id AS draft_id,d.subject,d.body,d.review_token,d.recipient,
                       s.status AS send_status, s.reason AS send_reason, s.retry_at, s.attempt_count,
@@ -451,7 +461,16 @@ class Database:
                              WHEN c.contact_status='Verified public contact' THEN 0
                              WHEN c.selection='Qualified' THEN 1 ELSE 2 END,
                         c.sheet_synced,c.id LIMIT %s""",
-            (sheet_ids, require_recent_upload, manual_inline_ids, export, existing_only, manual_inline_ids, export, limit),
+            (
+                sheet_ids,
+                require_recent_upload,
+                manual_inline_ids,
+                export,
+                existing_only,
+                manual_inline_ids,
+                export,
+                limit,
+            ),
         ).fetchall()
 
     def acknowledge_channels(self, leads):
@@ -459,7 +478,10 @@ class Database:
             self.execute(
                 """UPDATE channels c SET sheet_synced=GREATEST(c.sheet_synced,p.revision)
                    FROM unnest(%s::text[],%s::bigint[]) AS p(id,revision) WHERE c.id=p.id""",
-                ([lead["id"] for lead in leads], [lead["sheet_revision"] for lead in leads]),
+                (
+                    [lead["id"] for lead in leads],
+                    [lead["sheet_revision"] for lead in leads],
+                ),
             )
 
     def pending_runs(self, limit):
@@ -514,10 +536,13 @@ class Database:
         return cleared.rowcount
 
     def approval_order(self, draft_ids):
-        return [row["draft_id"] for row in self.execute(
-            "SELECT draft_id FROM approvals WHERE draft_id=ANY(%s) ORDER BY approved_at,draft_id",
-            (list(draft_ids),),
-        )]
+        return [
+            row["draft_id"]
+            for row in self.execute(
+                "SELECT draft_id FROM approvals WHERE draft_id=ANY(%s) ORDER BY approved_at,draft_id",
+                (list(draft_ids),),
+            )
+        ]
 
     def accepted_delivery_reasons(self, draft_ids):
         rows = self.execute(
@@ -602,9 +627,18 @@ class Database:
                    RETURNING message_id,attempt_count""",
                 (draft_id, draft["channel_id"], draft["recipient"], message_id),
             ).fetchone()
-            return ({**draft, "attempt_count": claim["attempt_count"]}, claim["message_id"]) if claim else None
+            return (
+                (
+                    {**draft, "attempt_count": claim["attempt_count"]},
+                    claim["message_id"],
+                )
+                if claim
+                else None
+            )
 
-    def finish_send(self, draft_id, status, gmail_id=None, reason=None, *, retry_at=None):
+    def finish_send(
+        self, draft_id, status, gmail_id=None, reason=None, *, retry_at=None
+    ):
         with self.conn.transaction():
             row = self.execute(
                 """UPDATE send_attempts SET status=%s,gmail_id=%s,reason=%s,retry_at=%s,finished_at=now()

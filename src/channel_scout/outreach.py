@@ -139,7 +139,9 @@ def reviewed_snapshot(sheets, draft, decision):
         if expected and raw_email == INLINE_EMAIL_FORMULA:
             # A restored formula can display the saved manual address. Confirm what
             # the reviewer sees without accepting formulas entered by a user.
-            if sheets.rows(f"'Leads'!AK{number}", params={"valueRenderOption": "UNFORMATTED_VALUE"}) != [[expected]]:
+            if sheets.rows(
+                f"'Leads'!AK{number}", params={"valueRenderOption": "UNFORMATTED_VALUE"}
+            ) != [[expected]]:
                 return False
             manual = expected
     return (
@@ -165,11 +167,15 @@ def outreach_window_open(now=None):
 def next_retry_at(delay, now=None):
     zone = ZoneInfo(OUTREACH_TIMEZONE)
     current = datetime.now(zone) if now is None else now.astimezone(zone)
-    next_night = (current + timedelta(days=1)).replace(hour=OUTREACH_START_HOUR, minute=0, second=0, microsecond=0)
+    next_night = (current + timedelta(days=1)).replace(
+        hour=OUTREACH_START_HOUR, minute=0, second=0, microsecond=0
+    )
     return max(next_night, current + timedelta(seconds=delay))
 
 
-def run_sender(db, sheets, gmail, live, cap, days, report, *, window_open=None, run_cap=None):
+def run_sender(
+    db, sheets, gmail, live, cap, days, report, *, window_open=None, run_cap=None
+):
     report["mode"] = "live" if live else "dry_run"
     report["stale_claims"] = db.expire_claims()
     candidates = decisions(sheets.verified_approvals())
@@ -220,7 +226,9 @@ def run_sender(db, sheets, gmail, live, cap, days, report, *, window_open=None, 
         current = decisions(sheets.verified_approvals())
         if current != candidates:
             report["approval_holds_cleared"] += db.import_approvals(current) or 0
-        if current.get(draft_id) != decision or not reviewed_snapshot(sheets, draft, decision):
+        if current.get(draft_id) != decision or not reviewed_snapshot(
+            sheets, draft, decision
+        ):
             report["blocked"] = report.get("blocked", 0) + 1
             if current.get(draft_id) == decision:
                 updates[draft_id] = "sheet_changed"
@@ -243,13 +251,19 @@ def run_sender(db, sheets, gmail, live, cap, days, report, *, window_open=None, 
             gmail_id = gmail.submit(approved_draft, message_id, headers)
         except ApiError as error:
             definitive = error.status in {400, 401, 403, 404, 429}
-            throttled = definitive and (error.status == 429 or error.code in {"rate_limited", "daily_quota"})
+            throttled = definitive and (
+                error.status == 429 or error.code in {"rate_limited", "daily_quota"}
+            )
             retry_at = next_retry_at(error.delay) if throttled else None
             db.finish_send(
-                draft_id, "Rejected" if definitive else "Needs Review", reason=error.code, retry_at=retry_at,
+                draft_id,
+                "Rejected" if definitive else "Needs Review",
+                reason=error.code,
+                retry_at=retry_at,
             )
             metric = (
-                "retry_queued" if throttled and approved_draft["attempt_count"] < 3
+                "retry_queued"
+                if throttled and approved_draft["attempt_count"] < 3
                 else "rejected" if definitive else "uncertain"
             )
             report[metric] = report.get(metric, 0) + 1

@@ -76,7 +76,9 @@ def request(client, service, method, url, *, attempts=3, before=None, **kwargs) 
                 raise ApiError(service, "network_error", True) from None
             return parse_response(service, response)
         except ApiError as error:
-            sheets_read_limit = service == "sheets" and method == "GET" and error.code == "rate_limited"
+            sheets_read_limit = (
+                service == "sheets" and method == "GET" and error.code == "rate_limited"
+            )
             max_wait = 90 if sheets_read_limit else 10
             if not error.retryable or attempt == attempts - 1 or error.delay > max_wait:
                 raise
@@ -189,7 +191,13 @@ class YouTube:
                 fields="items(id,snippet(channelId,title,description),contentDetails(duration),status(privacyStatus))",
             )
             items.update(
-                (item["id"], {**item["snippet"], "duration": item.get("contentDetails", {}).get("duration", "")})
+                (
+                    item["id"],
+                    {
+                        **item["snippet"],
+                        "duration": item.get("contentDetails", {}).get("duration", ""),
+                    },
+                )
                 for item in result.get("items", [])
                 if item.get("status", {}).get("privacyStatus") == "public"
                 and "snippet" in item
@@ -553,17 +561,33 @@ class Sheets:
         )
 
     def has_protected_bindings(self, leads):
-        protection = next((p for p in leads.get("protectedRanges", [])
-                           if p.get("description") == INLINE_BINDING_PROTECTION), None)
+        protection = next(
+            (
+                p
+                for p in leads.get("protectedRanges", [])
+                if p.get("description") == INLINE_BINDING_PROTECTION
+            ),
+            None,
+        )
         if protection is None:
             return False
-        expected = {"sheetId": leads["properties"]["sheetId"], "startRowIndex": 4,
-                    "startColumnIndex": INLINE_BINDING_COLUMN, "endColumnIndex": INLINE_BINDING_COLUMN + 1}
+        expected = {
+            "sheetId": leads["properties"]["sheetId"],
+            "startRowIndex": 4,
+            "startColumnIndex": INLINE_BINDING_COLUMN,
+            "endColumnIndex": INLINE_BINDING_COLUMN + 1,
+        }
         editors = protection.get("editors", {})
         account = self.token.credential.service_account_email
-        if (protection.get("range") != expected or protection.get("warningOnly")
-                or protection.get("unprotectedRanges") or editors.get("domainUsersCanEdit")
-                or editors.get("groups") or set(editors.get("users", [])) != ({account, self.approval_editor} - {None})):
+        if (
+            protection.get("range") != expected
+            or protection.get("warningOnly")
+            or protection.get("unprotectedRanges")
+            or editors.get("domainUsersCanEdit")
+            or editors.get("groups")
+            or set(editors.get("users", []))
+            != ({account, self.approval_editor} - {None})
+        ):
             raise ApiError("sheets", "draft_binding_range_not_protected")
         return True
 
@@ -589,8 +613,12 @@ class Sheets:
         if include_binding:
             bindings = grids[1].get("rowData", [])
             for index, row in enumerate(approvals):
-                binding = bindings[index].get("values", []) if index < len(bindings) else []
-                approvals[index] = row + [{}] * (8 - len(row)) + [binding[0] if binding else {}]
+                binding = (
+                    bindings[index].get("values", []) if index < len(bindings) else []
+                )
+                approvals[index] = (
+                    row + [{}] * (8 - len(row)) + [binding[0] if binding else {}]
+                )
         return approvals
 
     def verified_approvals(self):
@@ -620,16 +648,22 @@ class Sheets:
             ):
                 raise ApiError("sheets", "inline_approval_range_not_protected")
             independent_binding = self.has_protected_bindings(leads)
-            cells = (self.inline_approval_cells(include_binding=True)
-                     if independent_binding else self.inline_approval_cells())
+            cells = (
+                self.inline_approval_cells(include_binding=True)
+                if independent_binding
+                else self.inline_approval_cells()
+            )
             approvals = []
             for row in cells:
                 if len(row) < 8 or row[7].get("userEnteredValue") != {
                     "stringValue": "Approved"
                 }:
                     continue
-                binding = (row[8].get("userEnteredValue", {}).get("stringValue", "")
-                           if independent_binding else row[7].get("note", ""))
+                binding = (
+                    row[8].get("userEnteredValue", {}).get("stringValue", "")
+                    if independent_binding
+                    else row[7].get("note", "")
+                )
                 note = binding.split()
                 channel = row[0].get("userEnteredValue", {}).get("stringValue")
                 if len(note) == 3 and note[0] == channel:
@@ -716,12 +750,24 @@ class Model:
         self.client, self.provider, self.model = client, provider, model
         self.key, self.local_url = key, local_url.rstrip("/")
 
-    def draft(self, offer, channel, evidence, *, manual=False, example=None, category=None, guidance=None):
+    def draft(
+        self,
+        offer,
+        channel,
+        evidence,
+        *,
+        manual=False,
+        example=None,
+        category=None,
+        guidance=None,
+    ):
         prompt = SYSTEM_PROMPT + MANUAL_DRAFT_PROMPT if manual else SYSTEM_PROMPT
         context = {"offer": offer, "channel": channel, "evidence": evidence}
         if example:
             prompt = OUTREACH_WRITER_PROMPT
-            context.update(category=category, category_guidance=guidance, client_template=example)
+            context.update(
+                category=category, category_guidance=guidance, client_template=example
+            )
         messages = [
             {"role": "system", "content": prompt},
             {"role": "user", "content": json.dumps(context)},

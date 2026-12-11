@@ -9,8 +9,10 @@ REELS = "https://drive.google.com/drive/folders/14DBjyaB-0oVjFWfB5VLy5lA0-zUdfc8
 LONG_FORM = "https://f.io/Rm2xZIUL"
 CREDENTIALS = "I've worked with Robert Kiyosaki and Ken McElroy."
 PITCH = {
-    "Default": "I'm a video editor. I take care of the details, from spelling to delivery deadlines. " + CREDENTIALS,
-    "Normal Uploads": "I can edit around your existing release schedule, from the first cut through captions and final delivery. " + CREDENTIALS,
+    "Default": "I'm a video editor. I take care of the details, from spelling to delivery deadlines. "
+    + CREDENTIALS,
+    "Normal Uploads": "I can edit around your existing release schedule, from the first cut through captions and final delivery. "
+    + CREDENTIALS,
     "Slow Uploads": "If editing is taking time away from the next upload, I can take the rough cut, revisions and finishing off your plate.",
     "Single Format": "I can help you try a second format using material you already have.",
 }
@@ -26,7 +28,9 @@ def template(category, channel, personal, sender):
 
 
 def video_format(video):
-    duration = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", video.get("duration", ""))
+    duration = re.fullmatch(
+        r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", video.get("duration", "")
+    )
     if not duration:
         return ""
     hours, minutes, seconds = (int(v or 0) for v in duration.groups())
@@ -47,7 +51,10 @@ def angle(lead, now):
     if not fmt and len(videos) >= 3 and len(formats) == 1:
         fmt = next(iter(formats))
     if fmt:
-        return "Single Format", f"The reviewed format or recent sample is {fmt}. Suggest one concrete complementary edit."
+        return (
+            "Single Format",
+            f"The reviewed format or recent sample is {fmt}. Suggest one concrete complementary edit.",
+        )
     dates = set()
     for value in metadata.get("publications", []):
         try:
@@ -57,12 +64,21 @@ def angle(lead, now):
         except (TypeError, ValueError):
             continue
     ordered = sorted(dates)
-    gaps = [(b-a).days for a,b in zip(ordered, ordered[1:])]
+    gaps = [(b - a).days for a, b in zip(ordered, ordered[1:])]
     if gaps and median(gaps) >= 21:
-        return "Slow Uploads", "Recent publications have multi-week gaps. Offer help with one specific editing task without guessing why."
+        return (
+            "Slow Uploads",
+            "Recent publications have multi-week gaps. Offer help with one specific editing task without guessing why.",
+        )
     if len(gaps) >= 2 and max(gaps) <= 14:
-        return "Normal Uploads", "Recent releases are regular. Suggest an edit that fits the existing series."
-    return "Default", "Focus on one identifiable upload or channel topic and propose a concrete editing idea."
+        return (
+            "Normal Uploads",
+            "Recent releases are regular. Suggest an edit that fits the existing series.",
+        )
+    return (
+        "Default",
+        "Focus on one identifiable upload or channel topic and propose a concrete editing idea.",
+    )
 
 
 def video_packet(ids, descriptions, channel):
@@ -70,22 +86,39 @@ def video_packet(ids, descriptions, channel):
     for vid in ids:
         item = descriptions.get(vid, {})
         if item.get("channelId") == channel and item.get("title"):
-            videos.append({"id": vid, "title": text(item["title"], 150),
-                           "description": text(item.get("description"), 600),
-                           "duration": item.get("duration", "")})
+            videos.append(
+                {
+                    "id": vid,
+                    "title": text(item["title"], 150),
+                    "description": text(item.get("description"), 600),
+                    "duration": item.get("duration", ""),
+                }
+            )
     return videos
+
+
 def client_example(category):
-    intro = ("I'm a big fan of the channel, and I know you might already have a team, "
-             "but I wanted to take a chance and reach out.")
-    pitch = ("I'm a video editor, and working with me is different from the usual editor experience. "
-             "I don't make spelling mistakes, I don't miss deadlines, and I don't bring the headaches editors tend to bring. "
-             "I've worked with Robert Kiyosaki and Ken McElroy, which says a lot about the level of work I can deliver.")
+    intro = (
+        "I'm a big fan of the channel, and I know you might already have a team, "
+        "but I wanted to take a chance and reach out."
+    )
+    pitch = (
+        "I'm a video editor, and working with me is different from the usual editor experience. "
+        "I don't make spelling mistakes, I don't miss deadlines, and I don't bring the headaches editors tend to bring. "
+        "I've worked with Robert Kiyosaki and Ken McElroy, which says a lot about the level of work I can deliver."
+    )
     if category == "Slow Uploads":
         intro = "Shameless cold email incoming, so I'll keep it short. " + intro
-        pitch = ("I'm a video editor, and I think a steadier upload schedule could get a lot more people finding you, "
-                 "since your viewers clearly care about what you make. I can take the editing off your plate so posting more doesn't mean working more.")
+        pitch = (
+            "I'm a video editor, and I think a steadier upload schedule could get a lot more people finding you, "
+            "since your viewers clearly care about what you make. I can take the editing off your plate so posting more doesn't mean working more."
+        )
     if category == "Single Format":
-        pitch = ("I'm a video editor, and I noticed you mostly stick to one format. Adding the other, whether that's shorts "
-                 "cut from your long-form or long-form to go with your shorts, could get a lot more people finding you. "
-                 "I can handle that side so it doesn't eat your time.")
-    return template(category, "{{channel}}", intro + "\n\n{{personal}}", "Abdullah").replace(PITCH[category], pitch)
+        pitch = (
+            "I'm a video editor, and I noticed you mostly stick to one format. Adding the other, whether that's shorts "
+            "cut from your long-form or long-form to go with your shorts, could get a lot more people finding you. "
+            "I can handle that side so it doesn't eat your time."
+        )
+    return template(
+        category, "{{channel}}", intro + "\n\n{{personal}}", "Abdullah"
+    ).replace(PITCH[category], pitch)

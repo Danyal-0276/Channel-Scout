@@ -12,7 +12,13 @@ import psycopg
 
 from .config import ConfigError, Settings
 from .db import Database
-from .domain import CHANNEL_ID, OUTREACH_WINDOW_LABEL, fingerprint, normalize_email, validate_draft
+from .domain import (
+    CHANNEL_ID,
+    OUTREACH_WINDOW_LABEL,
+    fingerprint,
+    normalize_email,
+    validate_draft,
+)
 from .integrations import ApiError, Gmail, GoogleToken, Model, Sheets, YouTube
 from .manual_intake import import_pasted_leads
 from .operator_settings import draft_profile, read_settings, setup_settings
@@ -47,16 +53,34 @@ def parser():
         action="store_true",
         help="Recheck current pending drafts in addition to due leads",
     )
-    draft.add_argument("--prepare-cycle", action="store_true",
-                       help="Process ready email contacts before the limited research batch")
-    draft.add_argument("--scope", choices=("all", "public", "manual", "existing"), default="all",
-                       help="Limit drafting to public, manual, or published leads with an email")
-    draft.add_argument("--intake", action="store_true", help="Check Leads for pasted channels")
+    draft.add_argument(
+        "--prepare-cycle",
+        action="store_true",
+        help="Process ready email contacts before the limited research batch",
+    )
+    draft.add_argument(
+        "--scope",
+        choices=("all", "public", "manual", "existing"),
+        default="all",
+        help="Limit drafting to public, manual, or published leads with an email",
+    )
+    draft.add_argument(
+        "--intake", action="store_true", help="Check Leads for pasted channels"
+    )
     sheet_sync = commands.add_parser("sync-sheets")
-    sheet_sync.add_argument("--existing-only", action="store_true",
-                            help="Update existing Leads only without publishing new channels")
-    sheet_sync.add_argument("--publish-intake", action="store_true", help="Publish leads pasted by Abdullah")
-    sheet_sync.add_argument("--drain", action="store_true", help="Publish additional batches within the scheduled cycle")
+    sheet_sync.add_argument(
+        "--existing-only",
+        action="store_true",
+        help="Update existing Leads only without publishing new channels",
+    )
+    sheet_sync.add_argument(
+        "--publish-intake", action="store_true", help="Publish leads pasted by Abdullah"
+    )
+    sheet_sync.add_argument(
+        "--drain",
+        action="store_true",
+        help="Publish additional batches within the scheduled cycle",
+    )
     export = commands.add_parser("export-outreach")
     export.add_argument("csv_path", type=Path)
     send = commands.add_parser("send-approved")
@@ -256,13 +280,24 @@ def scheduled(args, db, settings, client):
             if args.scope in {"manual", "existing"} and settings.get("YOUTUBE_API_KEY"):
                 budgets = {
                     "search": settings.integer("YOUTUBE_SEARCH_BUDGET", 90, 1, 10000),
-                    "general": settings.integer("YOUTUBE_GENERAL_BUDGET", 9000, 1, 1000000),
+                    "general": settings.integer(
+                        "YOUTUBE_GENERAL_BUDGET", 9000, 1, 1000000
+                    ),
                 }
-                youtube = YouTube(client, settings.require("YOUTUBE_API_KEY"),
-                                  lambda bucket: db.reserve(bucket, budgets[bucket]))
+                youtube = YouTube(
+                    client,
+                    settings.require("YOUTUBE_API_KEY"),
+                    lambda bucket: db.reserve(bucket, budgets[bucket]),
+                )
             if args.intake and args.scope == "existing" and youtube:
                 try:
-                    import_pasted_leads(db, sheets, youtube, report, deadline=min(deadline or float("inf"), time.monotonic() + 90))
+                    import_pasted_leads(
+                        db,
+                        sheets,
+                        youtube,
+                        report,
+                        deadline=min(deadline or float("inf"), time.monotonic() + 90),
+                    )
                 except ApiError as error:
                     report["intake_error"] = error.code
                     report["errors"] = report.get("errors", 0) + 1
@@ -286,9 +321,19 @@ def scheduled(args, db, settings, client):
         sheets = sheets_client(settings, client)
         deadline = time.monotonic() + 120
         with db.job(command) as report:
-            while sync_sheets(db, sheets, sheet_limit, report, require_recent_upload=True,
-                              existing_only=args.existing_only,
-                              publish_manual_intake=args.publish_intake) == sheet_limit and args.drain:
+            while (
+                sync_sheets(
+                    db,
+                    sheets,
+                    sheet_limit,
+                    report,
+                    require_recent_upload=True,
+                    existing_only=args.existing_only,
+                    publish_manual_intake=args.publish_intake,
+                )
+                == sheet_limit
+                and args.drain
+            ):
                 if time.monotonic() >= deadline:
                     report["sheet_sync_budget_reached"] = True
                     report["deferred"] = report.get("deferred", 0) + 1
@@ -334,13 +379,29 @@ def scheduled(args, db, settings, client):
                 window_open=outreach_window_open,
                 run_cap=run_cap,
             )
-        status_changes = ("accepted", "rejected", "retry_queued", "uncertain",
-                          "stale_claims", "delivery_status_updates", "approval_holds_cleared")
+        status_changes = (
+            "accepted",
+            "rejected",
+            "retry_queued",
+            "uncertain",
+            "stale_claims",
+            "delivery_status_updates",
+            "approval_holds_cleared",
+        )
         if live and any(report.get(metric) for metric in status_changes):
             try:
                 with db.job("sync-sheets") as sync_report:
-                    sheet_limit = settings.integer("CHANNELSCOUT_SHEET_BATCH_LIMIT", 200, 1, 500)
-                    sync_sheets(db, sheets, sheet_limit, sync_report, require_recent_upload=True, existing_only=True)
+                    sheet_limit = settings.integer(
+                        "CHANNELSCOUT_SHEET_BATCH_LIMIT", 200, 1, 500
+                    )
+                    sync_sheets(
+                        db,
+                        sheets,
+                        sheet_limit,
+                        sync_report,
+                        require_recent_upload=True,
+                        existing_only=True,
+                    )
             except ApiError as error:
                 if error.code != "job_already_running":
                     raise

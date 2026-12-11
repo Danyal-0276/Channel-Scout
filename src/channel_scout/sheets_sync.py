@@ -28,7 +28,7 @@ LEGACY_INLINE_EMAIL_FORMULA = (
     f'INDEX($BM$5:$CR,{_VIEW_ROW},10),""),"")'
 )
 INLINE_EMAIL_FORMULA = (
-    f'=IFERROR(IF(REGEXMATCH(TO_TEXT(INDEX($BM$5:$CR,{_VIEW_ROW},23)),'
+    f"=IFERROR(IF(REGEXMATCH(TO_TEXT(INDEX($BM$5:$CR,{_VIEW_ROW},23)),"
     '"^(Verified public contact|Manual contact)$"),'
     f'INDEX($BM$5:$CR,{_VIEW_ROW},10),""),"")'
 )
@@ -36,8 +36,8 @@ INLINE_EMAIL_FORMULAS = {INLINE_EMAIL_FORMULA, LEGACY_INLINE_EMAIL_FORMULA}
 _OUTREACH_STATE = f"INDEX($BM$5:$CR,{_VIEW_ROW},26)"
 _BOUND_EMAIL = f"INDEX($BM$5:$CR,{_VIEW_ROW},10)"
 INLINE_OUTREACH_STATUS_FORMULA = (
-    f'=IFERROR(LET(state,{_OUTREACH_STATE},email,LOWER(TRIM(INDEX($AK:$AK,ROW()))),'
-    f'recipient,LOWER({_BOUND_EMAIL}),'
+    f"=IFERROR(LET(state,{_OUTREACH_STATE},email,LOWER(TRIM(INDEX($AK:$AK,ROW()))),"
+    f"recipient,LOWER({_BOUND_EMAIL}),"
     'IF(REGEXMATCH(TO_TEXT(state),"^Sent($| [|])"),state,'
     'IF(AND(REGEXMATCH(email,"^[^ @]+@[^ @]+[.][^ @]+$"),OR(email<>recipient,state="")),'
     '"Waiting for draft for this email",'
@@ -131,7 +131,9 @@ def inline_lead_row(
     return {"values": cells}
 
 
-def append_inline_leads(sheets, ids, email_index, *, db=None, approval_rows=None, independent_binding=False):
+def append_inline_leads(
+    sheets, ids, email_index, *, db=None, approval_rows=None, independent_binding=False
+):
     missing = [channel for channel in ids if channel not in email_index]
     if not missing:
         return
@@ -147,39 +149,50 @@ def append_inline_leads(sheets, ids, email_index, *, db=None, approval_rows=None
     )
     archived = db.archived_channels(missing) if db is not None else {}
     requests = [
+        {
+            "updateCells": {
+                "start": {
+                    "sheetId": sheet_id,
+                    "rowIndex": first - 1,
+                    "columnIndex": 26,
+                },
+                "rows": [
+                    inline_lead_row(
+                        channel,
+                        action=(
+                            f"Archive — {archived[channel]}"
+                            if channel in archived
+                            else "Active" if db is not None else None
+                        ),
+                        approval=(
+                            approval_cell(approval_rows.get(channel))
+                            if approval_rows is not None
+                            else None
+                        ),
+                    )
+                    for channel in missing
+                ],
+                "fields": "userEnteredValue,note",
+            }
+        }
+    ]
+    if independent_binding and approval_rows is not None:
+        requests.append(
             {
                 "updateCells": {
                     "start": {
                         "sheetId": sheet_id,
                         "rowIndex": first - 1,
-                        "columnIndex": 26,
+                        "columnIndex": INLINE_BINDING_COLUMN,
                     },
                     "rows": [
-                        inline_lead_row(
-                            channel,
-                            action=(
-                                f"Archive — {archived[channel]}"
-                                if channel in archived
-                                else "Active" if db is not None else None
-                            ),
-                            approval=(
-                                approval_cell(approval_rows.get(channel))
-                                if approval_rows is not None
-                                else None
-                            ),
-                        )
+                        {"values": [binding_cell(approval_rows.get(channel))]}
                         for channel in missing
                     ],
-                    "fields": "userEnteredValue,note",
+                    "fields": "userEnteredValue",
                 }
             }
-    ]
-    if independent_binding and approval_rows is not None:
-        requests.append({"updateCells": {
-            "start": {"sheetId": sheet_id, "rowIndex": first - 1, "columnIndex": INLINE_BINDING_COLUMN},
-            "rows": [{"values": [binding_cell(approval_rows.get(channel))]} for channel in missing],
-            "fields": "userEnteredValue",
-        }})
+        )
     sheets.batch_update(requests)
     if sheets.rows(f"'Leads'!AE{first}:AE{last}") != [[channel] for channel in missing]:
         raise ApiError("sheets", "projection_verification_failed")
@@ -220,7 +233,8 @@ def apply_manual_email_inputs(db, rows, index):
             channel: manual_email_value(rows[number - 4])
             for channel, number in index.items()
             # The default formula displays saved data and does not clear it.
-            if len(rows[number - 4]) < 3 or rows[number - 4][2] not in INLINE_EMAIL_FORMULAS
+            if len(rows[number - 4]) < 3
+            or rows[number - 4][2] not in INLINE_EMAIL_FORMULAS
         }
     )
 
@@ -309,7 +323,9 @@ def outreach_status(lead, draft_ready):
         return f"Not sent — {problem}"
     if state:
         return state
-    return DELIVERY_HOLDS.get(lead.get("delivery_hold"), "Pending Approval" if draft_ready else "")
+    return DELIVERY_HOLDS.get(
+        lead.get("delivery_hold"), "Pending Approval" if draft_ready else ""
+    )
 
 
 def lead_row(lead):
@@ -337,8 +353,12 @@ def lead_row(lead):
         lead["id"],
         data.get("title", ""),
         f"https://www.youtube.com/channel/{lead['id']}" if data else "",
-        lead.get("manual_niche") or ", ".join(sorted({match["niche"] for match in matches if match["niche"].strip()}))
-        or lead.get("last_matched_niche") or "Uncategorized",
+        lead.get("manual_niche")
+        or ", ".join(
+            sorted({match["niche"] for match in matches if match["niche"].strip()})
+        )
+        or lead.get("last_matched_niche")
+        or "Uncategorized",
         ", ".join(sorted({match["query"] for match in matches})),
         ", ".join(sorted({match["mode"].title() + " search" for match in matches})),
         lead["reviewed_content_format"] or data.get("content_format", ""),
@@ -362,7 +382,9 @@ def lead_row(lead):
         areas,
         geography or ("Any location" if matches else ""),
         lead_priority(
-            lead["selection"], lead["contact_status"], "Pending Approval" if draft_ready and send != "Sent" else ""
+            lead["selection"],
+            lead["contact_status"],
+            "Pending Approval" if draft_ready and send != "Sent" else "",
         ),
     ]
 
@@ -396,8 +418,16 @@ def refresh_lead_action_filter(sheets):
     sheets.batch_update([{"setBasicFilter": {"filter": current}}])
 
 
-def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, existing_only=False,
-                publish_manual_intake=False):
+def sync_sheets(
+    db,
+    sheets,
+    limit,
+    report,
+    *,
+    require_recent_upload=False,
+    existing_only=False,
+    publish_manual_intake=False,
+):
     db.expire_metadata()
     leads = sheets.rows(f"'Leads'!A1:{LEAD_LAST}1")
     runs = sheets.rows("'Run Log'!A1:M1")
@@ -405,29 +435,48 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
         raise ApiError("sheets", "run_setup_sheets_or_repair_headers")
     lead_index = row_index(sheets.rows(f"'Leads'!A2:{LEAD_LAST}"))
     email_rows, email_index = manual_email_rows(sheets)
-    report["lead_actions_synced"] = report.get("lead_actions_synced", 0) + import_lead_actions(db, email_rows, email_index)
+    report["lead_actions_synced"] = report.get(
+        "lead_actions_synced", 0
+    ) + import_lead_actions(db, email_rows, email_index)
     if email_rows is not None:
-        report["manual_email_edits_synced"] = report.get("manual_email_edits_synced", 0) + apply_manual_email_inputs(
-            db, email_rows, email_index
-        )
+        report["manual_email_edits_synced"] = report.get(
+            "manual_email_edits_synced", 0
+        ) + apply_manual_email_inputs(db, email_rows, email_index)
     inline_approval = (
         email_rows
         and email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER
         and sheets.rows("'Leads'!AL4") == [[INLINE_APPROVAL_HEADER]]
     )
-    sheet_tab = next((tab for tab in sheets.metadata()["sheets"]
-                      if tab["properties"]["title"] == "Leads"), None) if inline_approval else None
+    sheet_tab = (
+        next(
+            (
+                tab
+                for tab in sheets.metadata()["sheets"]
+                if tab["properties"]["title"] == "Leads"
+            ),
+            None,
+        )
+        if inline_approval
+        else None
+    )
     independent_binding = bool(sheet_tab and sheets.has_protected_bindings(sheet_tab))
-    publish_manual_intake = publish_manual_intake and independent_binding and intake_ready(sheets)
+    publish_manual_intake = (
+        publish_manual_intake and independent_binding and intake_ready(sheets)
+    )
     pending = db.pending_channels(
-        limit, sheet_ids=list(lead_index), require_recent_upload=require_recent_upload, existing_only=existing_only,
+        limit,
+        sheet_ids=list(lead_index),
+        require_recent_upload=require_recent_upload,
+        existing_only=existing_only,
         manual_inline_ids=list(email_index) if publish_manual_intake else None,
     )
     new_leads = [lead for lead in pending if lead["id"] not in lead_index]
     existing = [lead for lead in pending if lead["id"] in lead_index]
     append_leads(sheets, new_leads, lead_index)
     # Restore the draft binding when an existing visible row lost its source row.
-    recovered = [lead for lead in new_leads if inline_approval and lead["id"] in email_index]
+    recovered = [
+        lead for lead in new_leads if inline_approval and lead["id"] in email_index
+    ]
     projected = existing + recovered
     if projected:
         check_index = row_index(sheets.rows("'Leads'!A2:A"))
@@ -438,8 +487,11 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
         updates = []
         approval_updates = []
         if inline_approval:
-            cells = (sheets.inline_approval_cells(include_binding=True)
-                     if independent_binding else sheets.inline_approval_cells())
+            cells = (
+                sheets.inline_approval_cells(include_binding=True)
+                if independent_binding
+                else sheets.inline_approval_cells()
+            )
             sheet_id = sheet_tab["properties"]["sheetId"]
         for lead in projected:
             index = lead_index[lead["id"]]
@@ -457,14 +509,25 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
                 old = entry[7] if len(entry) >= 8 else {}
                 new = approval_cell(data)
                 binding = binding_cell(data)
-                changed = (entry[8].get("userEnteredValue") != binding.get("userEnteredValue")
-                           if independent_binding else old.get("note") != new.get("note"))
+                changed = (
+                    entry[8].get("userEnteredValue") != binding.get("userEnteredValue")
+                    if independent_binding
+                    else old.get("note") != new.get("note")
+                )
                 if changed and independent_binding:
-                    approval_updates.append({"updateCells": {
-                        "start": {"sheetId": sheet_id, "rowIndex": row + 4, "columnIndex": INLINE_BINDING_COLUMN},
-                        "rows": [{"values": [binding]}],
-                        "fields": "userEnteredValue",
-                    }})
+                    approval_updates.append(
+                        {
+                            "updateCells": {
+                                "start": {
+                                    "sheetId": sheet_id,
+                                    "rowIndex": row + 4,
+                                    "columnIndex": INLINE_BINDING_COLUMN,
+                                },
+                                "rows": [{"values": [binding]}],
+                                "fields": "userEnteredValue",
+                            }
+                        }
+                    )
                 if changed or not old.get("userEnteredValue"):
                     approval_updates.append(
                         {
@@ -515,15 +578,27 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
         ):
             raise ApiError("sheets", "projection_verification_failed")
     if publish_manual_intake:
-        manual = [lead for lead in pending if lead.get("manual_intake_key")
-                  and (not lead["archive_reason"] or lead["id"] in email_index)]
+        manual = [
+            lead
+            for lead in pending
+            if lead.get("manual_intake_key")
+            and (not lead["archive_reason"] or lead["id"] in email_index)
+        ]
         if manual:
-            sheets.put_batch([
-                {"range": f"'Leads'!{PUBLISHED_SOURCE}{lead_index[lead['id']]}", "values": [[lead["id"]]]}
-                for lead in manual
-            ])
+            sheets.put_batch(
+                [
+                    {
+                        "range": f"'Leads'!{PUBLISHED_SOURCE}{lead_index[lead['id']]}",
+                        "values": [[lead["id"]]],
+                    }
+                    for lead in manual
+                ]
+            )
             append_inline_leads(
-                sheets, [lead["id"] for lead in manual], email_index, db=db,
+                sheets,
+                [lead["id"] for lead in manual],
+                email_index,
+                db=db,
                 approval_rows={lead["id"]: lead_row(lead) for lead in manual},
                 independent_binding=True,
             )
@@ -553,8 +628,11 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
             sheets.put(address, missing)
     if email_rows and email_rows[0] == ARCHIVE_INLINE_EMAIL_HEADER:
         refresh_lead_action_filter(sheets)
-    for name, count in (("leads_synced", len(pending)), ("new_leads_published", len(new_leads)),
-                        ("existing_leads_updated", len(existing))):
+    for name, count in (
+        ("leads_synced", len(pending)),
+        ("new_leads_published", len(new_leads)),
+        ("existing_leads_updated", len(existing)),
+    ):
         report[name] = report.get(name, 0) + count
     db.acknowledge_channels(pending)
     run_index = row_index(sheets.rows("'Run Log'!A2:M"))

@@ -113,7 +113,10 @@ def discovery_graph(db, youtube, activity_enabled, now):
             )
             complete = False
             publishes, upload_titles, upload_ids = [], [], []
-            if playlist and (selection == "Qualified" or (activity_enabled and selection != "Excluded")):
+            if playlist and (
+                selection == "Qualified"
+                or (activity_enabled and selection != "Excluded")
+            ):
                 try:
                     publishes, complete, upload_titles, upload_ids = youtube.uploads(
                         playlist, page_limit=3 if activity_enabled else 1
@@ -142,7 +145,9 @@ def discovery_graph(db, youtube, activity_enabled, now):
                 publishes = [published for _, published in dated_uploads]
                 if not dated_uploads or dated_uploads[0][0] < now - timedelta(days=90):
                     selection = "Excluded"
-                    reason = "no_recent_uploads" if complete else "upload_history_incomplete"
+                    reason = (
+                        "no_recent_uploads" if complete else "upload_history_incomplete"
+                    )
             details = {
                 "title": text(snippet.get("title"), 150),
                 "description": description,
@@ -181,7 +186,9 @@ def discovery_graph(db, youtube, activity_enabled, now):
                 contact = repeated_video_contact(
                     row["id"], video_candidates.get(row["id"], []), descriptions
                 )
-                row["metadata"]["recent_videos"] = video_packet(video_candidates.get(row["id"], []), descriptions, row["id"])
+                row["metadata"]["recent_videos"] = video_packet(
+                    video_candidates.get(row["id"], []), descriptions, row["id"]
+                )
                 if contact and not business_emails(row["metadata"]["description"]):
                     row["public_email"] = contact["email"]
                     row["public_email_source"] = contact["source"]
@@ -388,7 +395,16 @@ def grounded_opening(output, evidence):
 
 
 def drafting_graph(
-    db, primary, fallback, offer, hosts, now, fetch=read_contact_page, *, sender_name="", personalized=False
+    db,
+    primary,
+    fallback,
+    offer,
+    hosts,
+    now,
+    fetch=read_contact_page,
+    *,
+    sender_name="",
+    personalized=False,
 ):
     def contact(state):
         lead = state["lead"]
@@ -487,11 +503,16 @@ def drafting_graph(
     def prepare(state):
         if personalized:
             lead = state["lead"]
-            if lead.get("draft_status") == "Pending Approval" and lead.get("contact_email"):
+            if lead.get("draft_status") == "Pending Approval" and lead.get(
+                "contact_email"
+            ):
                 prior = db.latest_draft(lead["id"])
                 archived_at = lead.get("archive_updated_at")
-                if (prior and prior["recipient"] == lead["contact_email"]
-                        and (not archived_at or prior["created_at"] > archived_at)):
+                if (
+                    prior
+                    and prior["recipient"] == lead["contact_email"]
+                    and (not archived_at or prior["created_at"] > archived_at)
+                ):
                     return {
                         "email": lead["contact_email"],
                         "source": lead.get("contact_source"),
@@ -500,9 +521,18 @@ def drafting_graph(
                         "delay_hours": 24,
                     }
         lead = state["lead"]
-        if personalized and lead.get("contact_status") == "Verified public contact" and lead.get("contact_email") and lead.get("contact_source"):
-            packet = {"email": lead["contact_email"], "source": lead["contact_source"],
-                      "contact_status": "Verified public contact", "delay_hours": 24}
+        if (
+            personalized
+            and lead.get("contact_status") == "Verified public contact"
+            and lead.get("contact_email")
+            and lead.get("contact_source")
+        ):
+            packet = {
+                "email": lead["contact_email"],
+                "source": lead["contact_source"],
+                "contact_status": "Verified public contact",
+                "delay_hours": 24,
+            }
         else:
             packet = contact(state)
         if not personalized or not packet.get("email"):
@@ -514,13 +544,34 @@ def drafting_graph(
         for video in metadata.get("recent_videos", [])[:3]:
             title = text(video["title"], 150)
             excerpts = list(evidence_packet(video.get("description", "")).values())
-            evidence["video-" + video["id"]] = text(title + ". " + " ".join(excerpts[:1]), 430)
-        key = fingerprint("channel-pitch-v1", category, guidance, evidence, metadata.get("title"),
-                          sender_name, offer, lead["id"], packet["email"], str(lead.get("archive_updated_at")))
+            evidence["video-" + video["id"]] = text(
+                title + ". " + " ".join(excerpts[:1]), 430
+            )
+        key = fingerprint(
+            "channel-pitch-v1",
+            category,
+            guidance,
+            evidence,
+            metadata.get("title"),
+            sender_name,
+            offer,
+            lead["id"],
+            packet["email"],
+            str(lead.get("archive_updated_at")),
+        )
         key = f"pitch-v1:{category}:{key}"
         prior = db.latest_draft(lead["id"])
-        status = "Pending Approval" if prior and prior["fingerprint"] in {key, key + ":reviewed"} else ""
-        packet.update(evidence=evidence, draft_key=key, category=category, status=status if evidence else "Needs Review")
+        status = (
+            "Pending Approval"
+            if prior and prior["fingerprint"] in {key, key + ":reviewed"}
+            else ""
+        )
+        packet.update(
+            evidence=evidence,
+            draft_key=key,
+            category=category,
+            status=status if evidence else "Needs Review",
+        )
         return packet
 
     def manual_template(channel):
@@ -557,23 +608,48 @@ def drafting_graph(
     def generate(state):
         if personalized:
             category, guidance = angle(state["lead"], now)
-            channel = text(BUSINESS_EMAIL.sub("", URL.sub("", state["lead"]["metadata"].get("title", ""))), 100)
+            channel = text(
+                BUSINESS_EMAIL.sub(
+                    "", URL.sub("", state["lead"]["metadata"].get("title", ""))
+                ),
+                100,
+            )
             evidence = state["evidence"]
             for attempt, model in enumerate((primary, fallback or primary)):
                 try:
-                    raw = model.draft(offer, channel, evidence, example=client_example(category),
-                                      category=category, guidance=guidance)
+                    raw = model.draft(
+                        offer,
+                        channel,
+                        evidence,
+                        example=client_example(category),
+                        category=category,
+                        guidance=guidance,
+                    )
                     output = validate_draft(raw, evidence)
-                    if output.status != "draft" or not grounded_opening(output, evidence) or len(output.body) > 650:
+                    if (
+                        output.status != "draft"
+                        or not grounded_opening(output, evidence)
+                        or len(output.body) > 650
+                    ):
                         continue
-                    output.body = template(category, channel, output.body.strip(), sender_name)
-                    return {"output": output.model_dump(), "provider": model.provider, "model": model.model,
-                            "status": "Pending Approval"}
+                    output.body = template(
+                        category, channel, output.body.strip(), sender_name
+                    )
+                    return {
+                        "output": output.model_dump(),
+                        "provider": model.provider,
+                        "model": model.model,
+                        "status": "Pending Approval",
+                    }
                 except ApiError as error:
                     if error.status == 400:
                         continue
                     if error.retryable and not fallback:
-                        if error.code == "rate_limited" and attempt == 0 and 0 < error.delay <= 45:
+                        if (
+                            error.code == "rate_limited"
+                            and attempt == 0
+                            and 0 < error.delay <= 45
+                        ):
                             time.sleep(error.delay + 1)
                             continue
                         break
@@ -594,12 +670,26 @@ def drafting_graph(
                 }[category]
                 personal = f'Your upload "{title}" caught my attention. {idea}'
                 try:
-                    output = validate_draft(json.dumps({"status":"draft","subject":text(f"An edit idea for {title}",95),
-                        "body":personal,"evidence_ids":[source]}), evidence)
+                    output = validate_draft(
+                        json.dumps(
+                            {
+                                "status": "draft",
+                                "subject": text(f"An edit idea for {title}", 95),
+                                "body": personal,
+                                "evidence_ids": [source],
+                            }
+                        ),
+                        evidence,
+                    )
                 except ValueError:
                     continue
                 output.body = template(category, channel, personal, sender_name)
-                return {"output":output.model_dump(),"provider":"template","model":"grounded-title-v1","status":"Pending Approval"}
+                return {
+                    "output": output.model_dump(),
+                    "provider": "template",
+                    "model": "grounded-title-v1",
+                    "status": "Pending Approval",
+                }
             return {"status": "Needs Review", "delay_hours": 12}
         model = primary
         channel = text(
@@ -675,10 +765,18 @@ def drafting_graph(
         with db.conn.transaction():
             if personalized:
                 db.lock_transaction("delivery")
-                current = db.execute("SELECT contact_email,archive_reason FROM channels WHERE id=%s FOR UPDATE", (channel_id,)).fetchone()
-                if current["archive_reason"] or current["contact_email"] != state["lead"].get("contact_email"):
+                current = db.execute(
+                    "SELECT contact_email,archive_reason FROM channels WHERE id=%s FOR UPDATE",
+                    (channel_id,),
+                ).fetchone()
+                if current["archive_reason"] or current["contact_email"] != state[
+                    "lead"
+                ].get("contact_email"):
                     return {}
-                if db.execute("SELECT 1 FROM send_attempts WHERE channel_id=%s AND status<>'Rejected'", (channel_id,)).fetchone():
+                if db.execute(
+                    "SELECT 1 FROM send_attempts WHERE channel_id=%s AND status<>'Rejected'",
+                    (channel_id,),
+                ).fetchone():
                     return {}
             if "output" in state:
                 db.save_draft(
@@ -737,13 +835,16 @@ def run_drafting(
         offer,
         approved_hosts,
         datetime.now(timezone.utc),
-        sender_name=sender_name, personalized=personalized,
+        sender_name=sender_name,
+        personalized=personalized,
     )
     if scope in {"manual", "existing"} or cycle_deadline is None:
         leads = db.drafting_queue(limit, refresh, scope=scope)
     else:
         ready = db.drafting_queue(None, refresh, contact_ready=True, scope=scope)
-        leads = ready + db.drafting_queue(limit, refresh, contact_ready=False, scope=scope)
+        leads = ready + db.drafting_queue(
+            limit, refresh, contact_ready=False, scope=scope
+        )
         report["contact_ready_in_queue"] = len(ready)
     for offset, lead in enumerate(leads):
         if cycle_deadline is not None and time.monotonic() >= cycle_deadline:
@@ -753,15 +854,34 @@ def run_drafting(
         if youtube and not lead["metadata"].get("recent_upload_titles"):
             try:
                 channels = youtube.channels([lead["id"]])
-                playlist = next((c.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
-                                 for c in channels if c["id"] == lead["id"]), None)
+                playlist = next(
+                    (
+                        c.get("contentDetails", {})
+                        .get("relatedPlaylists", {})
+                        .get("uploads")
+                        for c in channels
+                        if c["id"] == lead["id"]
+                    ),
+                    None,
+                )
                 if playlist:
                     dates, _, titles, ids = youtube.uploads(playlist, page_limit=1)
-                    videos = video_packet(ids, youtube.public_video_descriptions(ids), lead["id"])
-                    lead = {**lead, "metadata": {**lead["metadata"], "recent_upload_titles": titles,
-                                               "publications": dates[:4], "recent_videos": videos}}
+                    videos = video_packet(
+                        ids, youtube.public_video_descriptions(ids), lead["id"]
+                    )
+                    lead = {
+                        **lead,
+                        "metadata": {
+                            **lead["metadata"],
+                            "recent_upload_titles": titles,
+                            "publications": dates[:4],
+                            "recent_videos": videos,
+                        },
+                    }
             except ApiError:
-                report["video_context_unavailable"] = report.get("video_context_unavailable", 0) + 1
+                report["video_context_unavailable"] = (
+                    report.get("video_context_unavailable", 0) + 1
+                )
         result = graph.invoke({"lead": lead})
         for name, matches in (
             (
@@ -770,7 +890,8 @@ def run_drafting(
             ),
             (
                 "public_drafts_created",
-                "output" in result and result["contact_status"] == "Verified public contact",
+                "output" in result
+                and result["contact_status"] == "Verified public contact",
             ),
             (
                 "verified_contacts",

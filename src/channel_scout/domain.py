@@ -216,7 +216,9 @@ def parse_keywords(rows: list[list]) -> tuple[list[dict], int]:
         target = text(row.get("target format"), 60)
         for query in queries:
             identity = (niche.casefold(), query.casefold(), mode)
-            key = fingerprint(*identity, criteria) if criteria else fingerprint(*identity)
+            key = (
+                fingerprint(*identity, criteria) if criteria else fingerprint(*identity)
+            )
             records[key] = dict(
                 id=key,
                 niche=niche,
