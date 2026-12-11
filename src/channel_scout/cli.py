@@ -23,7 +23,7 @@ from .integrations import ApiError, Gmail, GoogleToken, Model, Sheets, YouTube
 from .manual_intake import import_pasted_leads
 from .operator_settings import draft_profile, read_settings, setup_settings
 from .outreach import export_review_csv, outreach_window_open, run_sender
-from .sheets_sync import import_manual_emails, sync_sheets
+from .sheets_sync import bind_pasted_lead, import_manual_emails, sync_sheets
 from .workflows import channel_evidence, run_discovery, run_drafting
 
 
@@ -297,6 +297,7 @@ def scheduled(args, db, settings, client):
                         youtube,
                         report,
                         deadline=min(deadline or float("inf"), time.monotonic() + 90),
+                        bind=lambda *args: bind_pasted_lead(db, sheets, *args),
                     )
                 except ApiError as error:
                     report["intake_error"] = error.code

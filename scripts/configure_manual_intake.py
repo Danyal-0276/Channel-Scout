@@ -1,5 +1,6 @@
 """Set up the same-tab paste area on the assigned operator workbook."""
 
+import argparse
 from pathlib import Path
 
 import httpx
@@ -8,7 +9,7 @@ from channel_scout.cli import sheets_client
 from channel_scout.config import Settings
 from channel_scout.integrations import request
 from channel_scout.manual_intake import (
-    INTAKE_END_ROW, INTAKE_FIRST_ROW, INTAKE_HEADER_ROW, INTAKE_HEADERS, SOURCE_LABEL, intake_ready,
+    INTAKE_END_ROW, INTAKE_FIRST_ROW, INTAKE_HEADER_ROW, INTAKE_HEADERS, SOURCE_LABEL, intake_ready, table_intake_ready,
 )
 
 
@@ -26,9 +27,22 @@ PASTE_EXAMPLE_ROWS = [
 ]
 
 
+TABLE_EXAMPLE_ROWS = [
+    ["Example for the next empty Leads row"],
+    ["AB — Niche", "Travel", "Optional. ChannelScout can use a public YouTube topic when this is blank."],
+    ["AC — Channel Name", "Trailside Studio", "Example only. Use the creator's actual channel name."],
+    ["AD — Channel URL", "@TrailsideStudio", "Paste a YouTube URL, handle, video link, or channel ID to confirm the channel."],
+    ["AK — Outreach email", "hello@example.com", "Required. Paste one complete address."],
+    ["BA — Outreach Status", "Leave blank", "The hourly job fills this in. Pending Approval means the draft is ready to review."],
+    ["Already in Leads or archived", "Use the original Leads row", "Add or correct an address in Outreach email (AK) on the original row."],
+    ["After changing an address", "Review and approve the new draft", "Wait for Pending Approval, review the recipient and copy in Outreach, then choose Approved in Leads."],
+    ["If the lead is archived", "Show it using Lead action", "Choose Active on the original row if you want to contact that channel again."],
+]
+
+
 def configure_paste_example(sheets, sheet_id):
     rows = sheets.rows(PASTE_EXAMPLE_RANGE, params={"valueRenderOption": "FORMULA"})
-    if rows == PASTE_EXAMPLE_ROWS:
+    if rows in (PASTE_EXAMPLE_ROWS, TABLE_EXAMPLE_ROWS):
         return
     if rows:
         raise ValueError("The Settings example range already contains data")
@@ -199,6 +213,63 @@ def configure(sheets):
     print("Paste area, Settings example, and source labels verified.")
 
 
+def configure_main_table(sheets):
+    tabs = {tab["properties"]["title"]: tab for tab in sheets.metadata()["sheets"]}
+    lead_id = tabs["Leads"]["properties"]["sheetId"]
+    settings_id = tabs["Settings"]["properties"]["sheetId"]
+    if not table_intake_ready(sheets) or not sheets.has_protected_bindings(tabs["Leads"]):
+        raise ValueError("Expected the protected ChannelScout Leads layout")
+    example = sheets.rows(PASTE_EXAMPLE_RANGE)
+    if example not in (PASTE_EXAMPLE_ROWS, TABLE_EXAMPLE_ROWS):
+        raise ValueError("Expected the existing ChannelScout Settings example")
+    if example == TABLE_EXAMPLE_ROWS:
+        return
+    last_row = ('MAX(5,IFERROR(MAX(FILTER(ROW(Leads!AE5:AE),'
+                '(Leads!AE5:AE<>"")+(Leads!AC5:AC<>"")+(Leads!AD5:AD<>"")+'
+                '(Leads!AB5:AB<>"")+(Leads!AK5:AK<>"")))+1,5))')
+    go_to_row = f'=HYPERLINK("#gid={lead_id}&range=AC"&{last_row},"Open next empty lead row")'
+
+    def write(sheet, row, col, values):
+        return {"updateCells": {
+            "start": {"sheetId": sheet, "rowIndex": row - 1, "columnIndex": col},
+            "rows": [{"values": [
+                {"userEnteredValue": {"formulaValue" if value.startswith("=") else "stringValue": value}}
+                for value in line
+            ]} for line in values],
+            "fields": "userEnteredValue",
+        }}
+
+    sheets.batch_update([
+        write(lead_id, 2, 97, [[go_to_row]]),
+        write(settings_id, 92, 0, [
+            ["Add channels below the existing Leads"],
+            ["1. Open the next empty row", go_to_row,
+             "Paste values into the existing Leads columns below the current list. Leave Channel ID and Approval blank."],
+        ]),
+        write(settings_id, 84, 1, [[
+            go_to_row, "Add a new channel below the existing Leads, or edit Outreach email (AK) on an existing row."
+        ]]),
+        write(settings_id, 99, 0, TABLE_EXAMPLE_ROWS),
+        {"updateDimensionProperties": {
+            "range": {"sheetId": lead_id, "dimension": "COLUMNS", "startIndex": 99, "endIndex": 105},
+            "properties": {"hiddenByUser": True},
+            "fields": "hiddenByUser",
+        }},
+        {"autoResizeDimensions": {"dimensions": {
+            "sheetId": settings_id, "dimension": "ROWS", "startIndex": 98, "endIndex": 107,
+        }}},
+    ])
+    if sheets.rows(PASTE_EXAMPLE_RANGE) != TABLE_EXAMPLE_ROWS:
+        raise ValueError("Could not verify the inline example")
+    print("Settings now points to the next empty Leads row.")
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--main-table", action="store_true")
+    args = parser.parse_args()
     with httpx.Client(timeout=30, trust_env=False) as client:
-        configure(sheets_client(Settings(Path.cwd()), client))
+        sheets = sheets_client(Settings(Path.cwd()), client)
+        configure(sheets)
+        if args.main_table:
+            configure_main_table(sheets)

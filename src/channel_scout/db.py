@@ -267,7 +267,7 @@ class Database:
     def register_manual_lead(self, channel_id, metadata, email, niche, intake_key):
         return (
             self.execute(
-                """INSERT INTO channels (
+                """INSERT INTO channels AS existing (
                    id,metadata,metadata_at,selection,selection_reason,contact_email,contact_status,
                    manual_niche,manual_intake_key
                )
@@ -276,7 +276,17 @@ class Database:
                  AND NOT EXISTS (
                      SELECT 1 FROM send_attempts WHERE normalized_recipient=%s AND status<>'Rejected'
                  )
-               ON CONFLICT DO NOTHING RETURNING id""",
+               ON CONFLICT (id) DO UPDATE SET
+                   metadata=EXCLUDED.metadata,metadata_at=now(),
+                   contact_email=EXCLUDED.contact_email,contact_source=NULL,contact_status='Manual contact',
+                   manual_niche=EXCLUDED.manual_niche,manual_intake_key=EXCLUDED.manual_intake_key,
+                   draft_status='Needs Review',draft_due=now(),sheet_revision=existing.sheet_revision+1
+               WHERE starts_with(EXCLUDED.manual_intake_key,'inline:')
+                 AND existing.sheet_synced=0 AND existing.manual_intake_key IS NULL
+                 AND existing.archive_reason IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM send_attempts
+                                 WHERE channel_id=existing.id AND status<>'Rejected')
+               RETURNING id""",
                 (channel_id, Jsonb(metadata), email, niche, intake_key, email, email),
             ).fetchone()
             is not None
@@ -431,7 +441,8 @@ class Database:
                                   ORDER BY (status<>'Rejected') DESC,claimed_at DESC LIMIT 1) s ON true
                CROSS JOIN LATERAL (
                    SELECT c.id=ANY(%s::text[]) AS present,
-                          c.archive_reason IS NULL AND (
+                          c.archive_reason IS NULL
+                          AND COALESCE(c.manual_intake_key NOT LIKE 'inline:%%', true) AND (
                               c.selection='Qualified' OR
                               (c.selection='Needs Review' AND c.contact_status='Verified public contact')
                           ) AND (NOT %s OR EXISTS (
@@ -443,6 +454,7 @@ class Database:
                                   ELSE false END
                           )) AS publishable,
                           (%s::text[] IS NOT NULL AND c.manual_intake_key IS NOT NULL AND c.archive_reason IS NULL
+                              AND (c.manual_intake_key NOT LIKE 'inline:%%' OR c.id=ANY(%s::text[]))
                               AND c.metadata<>'{{}}'::jsonb) AS importable
                ) sheet
                WHERE (NOT %s AND (NOT %s OR sheet.present OR sheet.importable)
@@ -464,6 +476,7 @@ class Database:
             (
                 sheet_ids,
                 require_recent_upload,
+                manual_inline_ids,
                 manual_inline_ids,
                 export,
                 existing_only,

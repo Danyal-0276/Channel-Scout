@@ -9,7 +9,7 @@ from .integrations import (
     LEAD_LAST,
     RUN_HEADERS,
 )
-from .manual_intake import PUBLISHED_SOURCE, intake_ready
+from .manual_intake import PUBLISHED_SOURCE, intake_ready, table_intake_ready
 
 MANUAL_EMAIL_HEADER = ["Channel ID", "Channel", "Manual outreach email"]
 INLINE_EMAIL_HEADER = ["Channel ID", "", "Outreach email"]
@@ -131,16 +131,62 @@ def inline_lead_row(
     return {"values": cells}
 
 
+def bind_pasted_lead(db, sheets, number, key, values, still_current):
+    with db.conn.transaction():
+        db.lock_transaction("sync-sheets")
+        lead = db.execute(
+            "SELECT id, archive_reason FROM channels WHERE manual_intake_key=%s", (key,)
+        ).fetchone()
+        _, visible = manual_email_rows(sheets)
+        if not lead or lead["archive_reason"] or lead["id"] in visible:
+            return "Already in Leads or archived — use the existing record"
+        tab = next(
+            item for item in sheets.metadata()["sheets"]
+            if item["properties"]["title"] == "Leads"
+        )
+        if (
+            not sheets.has_protected_bindings(tab)
+            or sheets.rows("'Leads'!AL4") != [[INLINE_APPROVAL_HEADER]]
+        ):
+            raise ApiError("sheets", "draft_binding_range_not_protected")
+        if not still_current():
+            return "Entry changed — check the current row"
+
+        sheet_id = tab["properties"]["sheetId"]
+        packed = inline_lead_row(lead["id"], action="Active", approval=approval_cell([]))["values"]
+        # Keep literal inputs in place and fill displayed metadata for blank input cells.
+        input_columns = {10}
+        input_columns.update(column for column, value in zip((2, 10, 1, 3), values, strict=True) if value)
+        requests = []
+        start = 0
+        for stop in sorted(input_columns | {len(packed)}):
+            if start < stop:
+                requests.append({"updateCells": {
+                    "start": {"sheetId": sheet_id, "rowIndex": number - 1, "columnIndex": 26 + start},
+                    "rows": [{"values": packed[start:stop]}], "fields": "userEnteredValue,note",
+                }})
+            start = stop + 1
+        requests.append({"updateCells": {
+            "start": {"sheetId": sheet_id, "rowIndex": number - 1, "columnIndex": INLINE_BINDING_COLUMN},
+            "rows": [{"values": [{}]}], "fields": "userEnteredValue",
+        }})
+        sheets.batch_update(requests)
+        if sheets.rows(f"'Leads'!AE{number}") != [[lead["id"]]]:
+            raise ApiError("sheets", "projection_verification_failed")
+    return None
+
+
 def append_inline_leads(
-    sheets, ids, email_index, *, db=None, approval_rows=None, independent_binding=False
+    sheets, ids, email_index, *, db=None, approval_rows=None,
+    independent_binding=False, append_after=4,
 ):
     missing = [channel for channel in ids if channel not in email_index]
     if not missing:
         return
-    first = max(email_index.values(), default=4) + 1
+    first = max(max(email_index.values(), default=4), append_after) + 1
     last = first + len(missing) - 1
     sheets.ensure_rows("Leads", last)
-    if sheets.rows(f"'Leads'!AE{first}:AK{last}"):
+    if sheets.rows(f"'Leads'!AA{first}:BH{last}", params={"valueRenderOption": "FORMULA"}):
         raise ApiError("sheets", "inline_lead_rows_moved")
     sheet_id = next(
         t["properties"]["sheetId"]
@@ -461,7 +507,9 @@ def sync_sheets(
     )
     independent_binding = bool(sheet_tab and sheets.has_protected_bindings(sheet_tab))
     publish_manual_intake = (
-        publish_manual_intake and independent_binding and intake_ready(sheets)
+        publish_manual_intake
+        and independent_binding
+        and (table_intake_ready(sheets) or intake_ready(sheets))
     )
     pending = db.pending_channels(
         limit,
@@ -601,6 +649,7 @@ def sync_sheets(
                 db=db,
                 approval_rows={lead["id"]: lead_row(lead) for lead in manual},
                 independent_binding=True,
+                append_after=len(email_rows) + 3,
             )
     if email_rows is not None and not existing_only:
         if email_rows[0] in (INLINE_EMAIL_HEADER, ARCHIVE_INLINE_EMAIL_HEADER):
@@ -615,6 +664,7 @@ def sync_sheets(
                     else None
                 ),
                 independent_binding=independent_binding,
+                append_after=len(email_rows) + 3,
             )
             _, email_index = legacy_email_rows(sheets)
         missing = [[channel] for channel in lead_index if channel not in email_index]
