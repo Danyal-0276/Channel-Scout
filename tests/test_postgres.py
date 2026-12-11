@@ -14,6 +14,7 @@ from channel_scout.config import Settings
 from channel_scout.db import Database
 from channel_scout.domain import DraftOutput
 from channel_scout.integrations import ApiError, INLINE_APPROVAL_EVIDENCE, LEAD_HEADERS, RUN_HEADERS
+from channel_scout.manual_intake import INTAKE_HEADERS, REGISTERED, import_pasted_leads, resolve_channel
 from channel_scout.outreach import reviewed_snapshot, run_sender
 from channel_scout.sheets_sync import (INLINE_EMAIL_FORMULA, MANUAL_EMAIL_HEADER, import_manual_emails,
                                       lead_row, sync_sheets)
@@ -673,3 +674,119 @@ def test_published_leads_can_be_drafted_and_sent_after_discovery_exclusion(postg
     assert db.eligible(draft, 7) is None
     db.set_lead_actions({public: "No email"})
     assert not db.drafting_queue(10, scope="existing")
+
+
+@pytest.mark.postgres
+def test_pasted_lead_reaches_outreach_and_only_sends_after_current_approval(postgres):
+    db, _ = postgres
+    channel = "UC" + "M" * 22
+    lookup = []
+    now = datetime.now(timezone.utc)
+    dates = [(now - timedelta(days=7 * week)).isoformat() for week in range(3)]
+
+    class PasteSheet(SheetFixture):
+        inputs = ["Synthetic Studio", "person@example.com", "Travel", "@synthetic"]
+        receipts = []
+        inline = None
+        source = None
+
+        def metadata(self):
+            return {"sheets": [{"properties": {"title": "Leads", "sheetId": 1}}]}
+
+        def has_protected_bindings(self, _):
+            return True
+
+        def rows(self, address, **kwargs):
+            if "CV1004" in address:
+                return [INTAKE_HEADERS]
+            if "CV1005" in address:
+                return [self.inputs + (self.receipts if "DA2000" in address else [])]
+            if address == "'Leads'!A4:BK4":
+                return [[""] * 26 + ["Lead action"]]
+            if address == "'Leads'!AL4":
+                return [["Approval"]]
+            if address == "'Leads'!AA5:AK":
+                return [["Active", "", "", "", channel, "", "", "", "", "", INLINE_EMAIL_FORMULA]] if self.inline else []
+            if address == "'Leads'!AE5:AK5":
+                return [[channel]] if self.inline else []
+            if address == "'Leads'!AE5:AE5":
+                return [[channel]] if self.inline else []
+            if address == "'Leads'!AK5":
+                return [["person@example.com"]]
+            return super().rows(address, **kwargs)
+
+        def put(self, address, values):
+            if "CZ1005" in address:
+                self.receipts = values[0]
+            elif "CU2" in address:
+                self.source = values[0][0]
+            else:
+                super().put(address, values)
+
+        def batch_update(self, requests):
+            for request in requests:
+                item = request["updateCells"]
+                if item["start"]["columnIndex"] == 26:
+                    self.inline = item["rows"][0]["values"]
+                    assert self.inline[11]["userEnteredValue"] == {"stringValue": "Not approved"}
+
+    class IntakeYouTube:
+        def get(self, endpoint, **filters):
+            assert endpoint == "channels" and filters["forHandle"] == "@synthetic"
+            lookup.append(endpoint)
+            return {"items": [{"id": channel, "snippet": {"title": "Synthetic Studio"},
+                              "contentDetails": {"relatedPlaylists": {"uploads": "uploads"}}}]}
+
+        def uploads(self, *_args, **_kwargs):
+            return dates, True, ["Running the Alpine Loop"], ["example1234"]
+
+        def public_video_descriptions(self, _):
+            return {"example1234": {"channelId": channel, "title": "Running the Alpine Loop",
+                                    "description": "A weekend trip between trail huts.", "duration": "PT15M"}}
+
+    sheet, youtube = PasteSheet(), IntakeYouTube()
+    report = {}
+    import_pasted_leads(db, sheet, youtube, report)
+    assert report == {"paste_area_checked": True, "pasted_leads_registered": 1}
+    assert sheet.receipts[0] == REGISTERED
+    sheet.receipts = []  # Recover after registration succeeded and the first sheet write was lost.
+    import_pasted_leads(db, sheet, youtube, {})
+    assert lookup == ["channels"]
+    assert not db.pending_channels(10, sheet_ids=[], existing_only=True)
+
+    model = SimpleNamespace(provider="fixture", model="fixture", draft=lambda *_args, **_kwargs:
+                            '{"status":"abstain","subject":"","body":"","evidence_ids":[]}')
+    run_drafting(db, model, None, "Video editing", set(), 10, {}, sender_name="Abdullah",
+                 personalized=True, scope="existing")
+    sync_sheets(db, sheet, 10, {}, existing_only=True, publish_manual_intake=True)
+    visible = dict(zip(LEAD_HEADERS, sheet.tabs["Leads"][1]))
+    assert sheet.source == channel
+    assert visible["Niches"] == "Travel"
+    assert visible["Outreach Status"] == "Pending Approval"
+    assert "Running the Alpine Loop" in visible["Draft Body"]
+
+    # This workbook is a fixture and Gmail is an in-memory recorder.
+    attempts = []
+    gmail = SimpleNamespace(token=SimpleNamespace(headers=dict),
+                            submit=lambda draft, *_: attempts.append(draft["recipient"]) or "fixture")
+    db.enable_sender(True)
+    run_sender(db, sheet, gmail, True, 5, 7, {}, window_open=lambda: True)
+    assert attempts == []
+    sheet.approvals = [[visible["Draft ID"], visible["Review Token"], "Yes, approved", "Synthetic opt-in"]]
+    run_sender(db, sheet, gmail, True, 5, 7, {}, window_open=lambda: True)
+    assert attempts == ["person@example.com"]
+    run_sender(db, sheet, gmail, True, 5, 7, {}, window_open=lambda: True)
+    assert attempts == ["person@example.com"]
+
+
+def test_pasted_name_requires_an_unambiguous_channel_match():
+    matches = [{"id": "UC" + letter * 22, "snippet": {"title": "Studio", "description": "Travel films"}}
+               for letter in "AB"]
+    youtube = SimpleNamespace(get=lambda endpoint, **_: {
+        "items": [{"id": {"channelId": item["id"]}} for item in matches]
+        if endpoint == "search" else matches
+    })
+    with pytest.raises(ValueError, match="Paste the channel link"):
+        resolve_channel(youtube, "Studio", "", "studio@example.com", "Travel")
+    matches.pop()
+    assert resolve_channel(youtube, "Studio", "", "studio@example.com", "Travel") == matches[0]

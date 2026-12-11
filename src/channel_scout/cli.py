@@ -14,6 +14,7 @@ from .config import ConfigError, Settings
 from .db import Database
 from .domain import CHANNEL_ID, OUTREACH_WINDOW_LABEL, fingerprint, normalize_email, validate_draft
 from .integrations import ApiError, Gmail, GoogleToken, Model, Sheets, YouTube
+from .manual_intake import import_pasted_leads
 from .operator_settings import draft_profile, read_settings, setup_settings
 from .outreach import export_review_csv, outreach_window_open, run_sender
 from .sheets_sync import import_manual_emails, sync_sheets
@@ -50,9 +51,11 @@ def parser():
                        help="Process ready email contacts before the limited research batch")
     draft.add_argument("--scope", choices=("all", "public", "manual", "existing"), default="all",
                        help="Limit drafting to public, manual, or published leads with an email")
+    draft.add_argument("--intake", action="store_true", help="Check Leads for pasted channels")
     sheet_sync = commands.add_parser("sync-sheets")
     sheet_sync.add_argument("--existing-only", action="store_true",
                             help="Update existing Leads only without publishing new channels")
+    sheet_sync.add_argument("--publish-intake", action="store_true", help="Publish leads pasted by Abdullah")
     sheet_sync.add_argument("--drain", action="store_true", help="Publish additional batches within the scheduled cycle")
     export = commands.add_parser("export-outreach")
     export.add_argument("csv_path", type=Path)
@@ -246,12 +249,23 @@ def scheduled(args, db, settings, client):
         }
         with db.job(command) as report:
             report["draft_scope"] = args.scope
+            deadline = time.monotonic() + 420 if args.prepare_cycle else None
             if args.scope != "public":
                 report["manual_emails_changed"] = import_manual_emails(db, sheets)
             youtube = None
             if args.scope in {"manual", "existing"} and settings.get("YOUTUBE_API_KEY"):
-                cap = settings.integer("YOUTUBE_GENERAL_BUDGET", 9000, 1, 1000000)
-                youtube = YouTube(client, settings.require("YOUTUBE_API_KEY"), lambda bucket: db.reserve(bucket, cap))
+                budgets = {
+                    "search": settings.integer("YOUTUBE_SEARCH_BUDGET", 90, 1, 10000),
+                    "general": settings.integer("YOUTUBE_GENERAL_BUDGET", 9000, 1, 1000000),
+                }
+                youtube = YouTube(client, settings.require("YOUTUBE_API_KEY"),
+                                  lambda bucket: db.reserve(bucket, budgets[bucket]))
+            if args.intake and args.scope == "existing" and youtube:
+                try:
+                    import_pasted_leads(db, sheets, youtube, report, deadline=min(deadline or float("inf"), time.monotonic() + 90))
+                except ApiError as error:
+                    report["intake_error"] = error.code
+                    report["errors"] = report.get("errors", 0) + 1
             run_drafting(
                 db,
                 primary,
@@ -265,7 +279,7 @@ def scheduled(args, db, settings, client):
                 personalized=True,
                 scope=args.scope,
                 youtube=youtube,
-                cycle_deadline=time.monotonic() + 420 if args.prepare_cycle else None,
+                cycle_deadline=deadline,
             )
     elif command == "sync-sheets":
         sheet_limit = settings.integer("CHANNELSCOUT_SHEET_BATCH_LIMIT", 200, 1, 500)
@@ -273,7 +287,8 @@ def scheduled(args, db, settings, client):
         deadline = time.monotonic() + 120
         with db.job(command) as report:
             while sync_sheets(db, sheets, sheet_limit, report, require_recent_upload=True,
-                              existing_only=args.existing_only) == sheet_limit and args.drain:
+                              existing_only=args.existing_only,
+                              publish_manual_intake=args.publish_intake) == sheet_limit and args.drain:
                 if time.monotonic() >= deadline:
                     report["sheet_sync_budget_reached"] = True
                     report["deferred"] = report.get("deferred", 0) + 1

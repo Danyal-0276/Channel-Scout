@@ -265,6 +265,21 @@ class Database:
             (list(ids), list(values)),
         ).rowcount
 
+    def register_manual_lead(self, channel_id, metadata, email, niche, intake_key):
+        return self.execute(
+            """INSERT INTO channels (
+                   id,metadata,metadata_at,selection,selection_reason,contact_email,contact_status,
+                   manual_niche,manual_intake_key
+               )
+               SELECT %s,%s,now(),'Needs Review','added_by_abdullah',%s,'Manual contact',%s,%s
+               WHERE NOT EXISTS (SELECT 1 FROM suppressions WHERE normalized_recipient=%s)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM send_attempts WHERE normalized_recipient=%s AND status<>'Rejected'
+                 )
+               ON CONFLICT DO NOTHING RETURNING id""",
+            (channel_id, Jsonb(metadata), email, niche, intake_key, email, email),
+        ).fetchone() is not None
+
     def set_lead_actions(self, actions):
         if not actions:
             return 0
@@ -288,13 +303,15 @@ class Database:
 
     def drafting_queue(self, limit, refresh=False, *, contact_ready=None, scope="all"):
         return self.execute(
-            f"""SELECT c.* FROM channels c WHERE {_OUTREACH_LEAD} AND c.archive_reason IS NULL
+            f"""SELECT c.* FROM channels c WHERE ({_OUTREACH_LEAD} OR c.manual_intake_key IS NOT NULL)
+               AND c.archive_reason IS NULL
                AND metadata_at>now()-interval '29 days'
                AND (draft_due<=now() OR (%s AND draft_status='Pending Approval'))
                AND contact_status<>'Invalid manual email'
                AND (c.selection='Qualified' OR contact_status IN ('Manual contact','Verified public contact'))
                AND CASE %s WHEN 'manual' THEN contact_status='Manual contact' AND draft_status<>'Pending Approval'
-                           WHEN 'existing' THEN c.sheet_synced>0 AND contact_email IS NOT NULL
+                           WHEN 'existing' THEN (c.sheet_synced>0 OR c.manual_intake_key IS NOT NULL)
+                               AND contact_email IS NOT NULL
                                AND contact_status IN ('Manual contact','Verified public contact')
                                AND draft_status<>'Pending Approval'
                            WHEN 'public' THEN contact_status<>'Manual contact' ELSE true END
@@ -382,7 +399,8 @@ class Database:
             ).fetchall()
             self.recompute_selection([row["channel_id"] for row in aged])
 
-    def pending_channels(self, limit, *, export=False, sheet_ids=None, require_recent_upload=False, existing_only=False):
+    def pending_channels(self, limit, *, export=False, sheet_ids=None, require_recent_upload=False,
+                         existing_only=False, manual_inline_ids=None):
         return self.execute(
             f"""SELECT c.*, d.id AS draft_id,d.subject,d.body,d.review_token,d.recipient,
                       s.status AS send_status, s.reason AS send_reason, s.retry_at, s.attempt_count,
@@ -413,10 +431,14 @@ class Database:
                               WHERE CASE WHEN published ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T'
                                   THEN published::timestamptz BETWEEN now()-interval '90 days' AND now()
                                   ELSE false END
-                          )) AS publishable
+                          )) AS publishable,
+                          (%s::text[] IS NOT NULL AND c.manual_intake_key IS NOT NULL AND c.archive_reason IS NULL
+                              AND c.metadata<>'{{}}'::jsonb) AS importable
                ) sheet
-               WHERE (NOT %s AND (NOT %s OR sheet.present) AND (sheet.present IS NULL OR sheet.present OR sheet.publishable)
-                      AND (c.sheet_synced<c.sheet_revision OR (NOT sheet.present AND sheet.publishable)))
+               WHERE (NOT %s AND (NOT %s OR sheet.present OR sheet.importable)
+                      AND (sheet.present IS NULL OR sheet.present OR sheet.publishable OR sheet.importable)
+                      AND (c.sheet_synced<c.sheet_revision OR (NOT sheet.present AND (sheet.publishable OR sheet.importable))
+                           OR (sheet.importable AND NOT (c.id=ANY(%s::text[])))))
                   OR (%s AND {_OUTREACH_LEAD} AND c.archive_reason IS NULL AND c.metadata_at>now()-interval '29 days'
                       AND c.draft_status='Pending Approval' AND c.contact_status IN ('Verified public contact','Manual contact')
                       AND c.contact_email=d.recipient AND s.status IS NULL)
@@ -429,7 +451,7 @@ class Database:
                              WHEN c.contact_status='Verified public contact' THEN 0
                              WHEN c.selection='Qualified' THEN 1 ELSE 2 END,
                         c.sheet_synced,c.id LIMIT %s""",
-            (sheet_ids, require_recent_upload, export, existing_only, export, limit),
+            (sheet_ids, require_recent_upload, manual_inline_ids, export, existing_only, manual_inline_ids, export, limit),
         ).fetchall()
 
     def acknowledge_channels(self, leads):
