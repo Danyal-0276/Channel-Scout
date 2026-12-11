@@ -254,8 +254,12 @@ def scheduled(args, db, settings, client):
                 report["manual_emails_changed"] = import_manual_emails(db, sheets)
             youtube = None
             if args.scope in {"manual", "existing"} and settings.get("YOUTUBE_API_KEY"):
-                cap = settings.integer("YOUTUBE_GENERAL_BUDGET", 9000, 1, 1000000)
-                youtube = YouTube(client, settings.require("YOUTUBE_API_KEY"), lambda bucket: db.reserve(bucket, cap))
+                budgets = {
+                    "search": settings.integer("YOUTUBE_SEARCH_BUDGET", 90, 1, 10000),
+                    "general": settings.integer("YOUTUBE_GENERAL_BUDGET", 9000, 1, 1000000),
+                }
+                youtube = YouTube(client, settings.require("YOUTUBE_API_KEY"),
+                                  lambda bucket: db.reserve(bucket, budgets[bucket]))
             if args.intake and args.scope == "existing" and youtube:
                 try:
                     import_pasted_leads(db, sheets, youtube, report, deadline=min(deadline or float("inf"), time.monotonic() + 90))

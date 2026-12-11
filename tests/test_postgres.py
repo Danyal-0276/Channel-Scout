@@ -14,7 +14,7 @@ from channel_scout.config import Settings
 from channel_scout.db import Database
 from channel_scout.domain import DraftOutput
 from channel_scout.integrations import ApiError, INLINE_APPROVAL_EVIDENCE, LEAD_HEADERS, RUN_HEADERS
-from channel_scout.manual_intake import INTAKE_HEADERS, REGISTERED, import_pasted_leads
+from channel_scout.manual_intake import INTAKE_HEADERS, REGISTERED, import_pasted_leads, resolve_channel
 from channel_scout.outreach import reviewed_snapshot, run_sender
 from channel_scout.sheets_sync import (INLINE_EMAIL_FORMULA, MANUAL_EMAIL_HEADER, import_manual_emails,
                                       lead_row, sync_sheets)
@@ -749,6 +749,7 @@ def test_pasted_lead_reaches_outreach_and_only_sends_after_current_approval(post
     import_pasted_leads(db, sheet, youtube, report)
     assert report == {"paste_area_checked": True, "pasted_leads_registered": 1}
     assert sheet.receipts[0] == REGISTERED
+    sheet.receipts = []  # Recover after registration succeeded and the first sheet write was lost.
     import_pasted_leads(db, sheet, youtube, {})
     assert lookup == ["channels"]
     assert not db.pending_channels(10, sheet_ids=[], existing_only=True)
@@ -776,3 +777,16 @@ def test_pasted_lead_reaches_outreach_and_only_sends_after_current_approval(post
     assert attempts == ["person@example.com"]
     run_sender(db, sheet, gmail, True, 5, 7, {}, window_open=lambda: True)
     assert attempts == ["person@example.com"]
+
+
+def test_pasted_name_requires_an_unambiguous_channel_match():
+    matches = [{"id": "UC" + letter * 22, "snippet": {"title": "Studio", "description": "Travel films"}}
+               for letter in "AB"]
+    youtube = SimpleNamespace(get=lambda endpoint, **_: {
+        "items": [{"id": {"channelId": item["id"]}} for item in matches]
+        if endpoint == "search" else matches
+    })
+    with pytest.raises(ValueError, match="Paste the channel link"):
+        resolve_channel(youtube, "Studio", "", "studio@example.com", "Travel")
+    matches.pop()
+    assert resolve_channel(youtube, "Studio", "", "studio@example.com", "Travel") == matches[0]

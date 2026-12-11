@@ -25,7 +25,14 @@ _CHANNEL_PARTS = "snippet,statistics,contentDetails,topicDetails"
 
 
 def intake_ready(sheets):
-    return sheets.rows(f"'Leads'!{INTAKE_INPUTS}{INTAKE_HEADER_ROW}:{INTAKE_STATUS}{INTAKE_HEADER_ROW}") == [INTAKE_HEADERS]
+    try:
+        return sheets.rows(
+            f"'Leads'!{INTAKE_INPUTS}{INTAKE_HEADER_ROW}:{INTAKE_STATUS}{INTAKE_HEADER_ROW}"
+        ) == [INTAKE_HEADERS]
+    except ApiError as error:
+        if error.code != "http_400":
+            raise
+        return False
 
 
 def channel_locator(value):
