@@ -1,5 +1,6 @@
 import time
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,10 +15,10 @@ from channel_scout.config import Settings
 from channel_scout.db import Database
 from channel_scout.domain import DraftOutput
 from channel_scout.integrations import ApiError, INLINE_APPROVAL_EVIDENCE, LEAD_HEADERS, RUN_HEADERS
-from channel_scout.manual_intake import INTAKE_HEADERS, REGISTERED, import_pasted_leads, resolve_channel
+from channel_scout.manual_intake import INLINE_INPUT_HEADER, INTAKE_HEADERS, REGISTERED, import_pasted_leads, resolve_channel
 from channel_scout.outreach import reviewed_snapshot, run_sender
 from channel_scout.sheets_sync import (INLINE_EMAIL_FORMULA, MANUAL_EMAIL_HEADER, import_manual_emails,
-                                      lead_row, sync_sheets)
+                                      bind_pasted_lead, lead_row, sync_sheets)
 from channel_scout.workflows import run_discovery, run_drafting
 
 
@@ -790,3 +791,128 @@ def test_pasted_name_requires_an_unambiguous_channel_match():
         resolve_channel(youtube, "Studio", "", "studio@example.com", "Travel")
     matches.pop()
     assert resolve_channel(youtube, "Studio", "", "studio@example.com", "Travel") == matches[0]
+
+
+@pytest.mark.postgres
+def test_discovery_sync_leaves_pasted_row_for_hourly_job(postgres):
+    db, _ = postgres
+    manual = "UC" + "M" * 22
+    auto = "UC" + "V" * 22
+    email = "manual@example.com"
+    now = datetime.now(timezone.utc)
+
+    class MainLeadsSheet(SheetFixture):
+        def __init__(self):
+            super().__init__()
+            self.grid = {
+                5: {27: {"userEnteredValue": {"stringValue": "Travel"}},
+                    28: {"userEnteredValue": {"stringValue": "Pasted studio"}},
+                    29: {"userEnteredValue": {"stringValue": "@pastedstudio"}},
+                    36: {"userEnteredValue": {"stringValue": email}}}
+            }
+
+        def metadata(self):
+            return {"sheets": [{"properties": {"title": "Leads", "sheetId": 1}}]}
+
+        def has_protected_bindings(self, _):
+            return True
+
+        def rows(self, address, **kwargs):
+            if address == "'Leads'!A4:BK4":
+                return [[""] * 26 + ["Lead action"]]
+            if address == "'Leads'!AA4:AK4":
+                return [INLINE_INPUT_HEADER]
+            if address == "'Leads'!AL4":
+                return [["Approval"]]
+            if "CV1004" in address:
+                return [INTAKE_HEADERS]
+            if "CV1005" in address:
+                return []
+            match = re.fullmatch(r"'Leads'!([A-Z]+)([0-9]+)(?::([A-Z]+)([0-9]*))?", address)
+            if match:
+                first_col, first_row, last_col, last_row = match.groups()
+
+                def col_idx(name):
+                    number = 0
+                    for char in name:
+                        number = number * 26 + ord(char) - 64
+                    return number - 1
+
+                start = col_idx(first_col)
+                if start >= 26:
+                    end = col_idx(last_col or first_col)
+                    stop = int(last_row or max(self.grid)) if last_col else int(first_row)
+                    result = []
+                    for row in range(int(first_row), stop + 1):
+                        entries = self.grid.get(row, {})
+                        values = [next(iter(entries.get(column, {}).get("userEnteredValue", {}).values()), "")
+                                  for column in range(start, end + 1)]
+                        while values and values[-1] == "":
+                            values.pop()
+                        result.append(values)
+                    while result and not result[-1]:
+                        result.pop()
+                    return result
+            return super().rows(address, **kwargs)
+
+        def put(self, address, values):
+            if "CU" in address or "BI" in address:
+                return
+            super().put(address, values)
+
+        def inline_approval_cells(self, *, include_binding=False):
+            cols = list(range(30, 38)) + ([96] if include_binding else [])
+            return [[self.grid.get(row, {}).get(col, {}) for col in cols] for row in range(5, max(self.grid) + 1)]
+
+        def batch_update(self, requests):
+            for request in requests:
+                update = request["updateCells"]
+                row = update["start"]["rowIndex"] + 1
+                col = update["start"]["columnIndex"]
+                for offset, entry in enumerate(update["rows"], row):
+                    if col == 0:
+                        values = [next(iter(cell.get("userEnteredValue", {}).values()), "") for cell in entry["values"]]
+                        self.tabs["Leads"][offset - 1] = values
+                    else:
+                        self.grid.setdefault(offset, {}).update(enumerate(entry["values"], start=col))
+
+    class YouTube:
+        def get(self, endpoint, **filters):
+            assert endpoint == "channels" and filters["forHandle"] == "@pastedstudio"
+            return {"items": [{"id": manual, "snippet": {"title": "Pasted studio"},
+                              "contentDetails": {"relatedPlaylists": {"uploads": "uploads"}}}]}
+
+        def uploads(self, *_args, **_kwargs):
+            return [now.isoformat()], True, ["Alpine Weekend Trek"], ["example1234"]
+
+        def public_video_descriptions(self, _):
+            return {"example1234": {"channelId": manual, "title": "Alpine Weekend Trek", "duration": "PT15M"}}
+
+    sheet = MainLeadsSheet()
+    keyword = {"id": "concurrent", "niche": "Travel", "query": "Hiking", "mode": "channel", "target_format": ""}
+    db.keywords([keyword])
+    db.ingest(keyword, [lead(auto), {**lead(manual), "selection": "Excluded"}])
+    sync_sheets(db, sheet, 10, {})
+    assert sheet.rows("'Leads'!AE6") == [[auto]]
+    assert sheet.rows("'Leads'!AC5:AD5") == [["Pasted studio", "@pastedstudio"]]
+    assert sheet.rows("'Leads'!AK5") == [[email]]
+    assert not sheet.rows("'Leads'!AE5")
+
+    report = {}
+    import_pasted_leads(db, sheet, YouTube(), report, bind=lambda *args: bind_pasted_lead(db, sheet, *args))
+    assert report["pasted_leads_registered"] == 1
+    assert sheet.rows("'Leads'!AE5") == [[manual]]
+    assert sheet.rows("'Leads'!AK5") == [[email]]
+    assert sheet.rows("'Leads'!AL5") == [["Not approved"]]
+
+    model = SimpleNamespace(provider="fixture", model="fixture", draft=lambda *_args, **_kwargs:
+                            '{"status":"abstain","subject":"","body":"","evidence_ids":[]}')
+    run_drafting(db, model, None, "Video editing", set(), 10, {}, sender_name="Abdullah",
+                 personalized=True, scope="existing")
+    sync_sheets(db, sheet, 10, {}, existing_only=True, publish_manual_intake=True)
+    rows = {row[0]: dict(zip(LEAD_HEADERS, row)) for row in sheet.tabs["Leads"][1:]}
+    assert rows[manual]["Outreach Status"] == "Pending Approval"
+    assert "Alpine Weekend Trek" in rows[manual]["Draft Body"]
+    assert not rows[auto]["Draft ID"]
+    assert sheet.rows("'Leads'!AE5:AE6") == [[manual], [auto]]
+    assert db.eligible(db.latest_draft(manual)["id"], 7) is None

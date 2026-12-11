@@ -30,9 +30,9 @@ ChannelScout finds YouTube leads through keyword searches and accepts channels p
 
 | Tab | What to do |
 | --- | --- |
-| `Settings` | Open **Paste new leads** and find input examples. Edit the sender profile and use the **Yes / No** controls to pause discovery or drafting. |
+| `Settings` | Open **Open next empty lead row** and find input examples. Edit the sender profile and use the **Yes / No** controls to pause discovery or drafting. |
 | `Keywords` | Enter a niche and one or more search phrases on the same row. Adjust geography, subscriber bounds, search mode, and other filters per row. |
-| `Leads` | Paste a new channel in the yellow intake cells. On an existing row, enter a missing or corrected address in **Outreach email (AK)**. |
+| `Leads` | Paste a new channel on the next empty lead row. On an existing row, enter a missing or corrected address in **Outreach email (AK)**. |
 | `Outreach` | Read personalized drafts, see delivery status, and find manually imported channels using the purple **Added by Abdullah** label. |
 | **Approval** in `Leads` | Review the address, subject, and body. Choose **Approved** beside **Outreach email** when the recipient requested or opted in to the outreach. Choose **Not approved** to withdraw approval. |
 | `Run Log` | Check raw search hits, unique channels, new leads, contacts found, and job outcomes. |
@@ -45,15 +45,15 @@ ChannelScout finds YouTube leads through keyword searches and accepts channels p
 
 ### Paste a lead
 
-In **Settings**, open **Paste new leads**. Use **Paste values only** and enter one channel per row. Replace these example values with the lead's details.
+In **Settings**, use **Open next empty lead row**. Paste values into the existing Leads columns below the current list, one channel per row. Leave the managed Channel ID and Approval cells blank.
 
-| CV · Channel name | CW · Outreach email | CX · Niche | CY · YouTube link or @handle | CZ · Import status |
+| AB · Niche | AC · Channel Name | AD · Channel URL or @handle | AK · Outreach email | BA · Outreach Status |
 | --- | --- | --- | --- | --- |
-| Trailside Studio | `hello@example.com` | Travel | `@TrailsideStudio` | Leave blank. ChannelScout fills this in. |
+| Travel | Trailside Studio | `@TrailsideStudio` | `hello@example.com` | Leave blank. ChannelScout fills this in. |
 
-An address and a channel name or YouTube reference are required. The niche is optional. A link or handle is the fastest way to confirm the channel. The hourly job checks the paste area at **:10 Pakistan time**, looks up recent public uploads, and prepares a draft for review. Imported channels have a purple **Added by Abdullah** label in Leads and Outreach.
+An address and a channel name or YouTube reference are required. The niche is optional. A link or handle is the fastest way to confirm the channel. The hourly job checks the Leads table at **:10 Pakistan time**, looks up recent public uploads, and prepares a draft for review. Imported channels have a purple **Added by Abdullah** label in Leads and Outreach.
 
-If **Import status** shows **Already in Leads or archived**, use the original lead row. Add or correct the address in **Outreach email (AK)**. A changed address needs a new draft and a fresh approval. To work an archived lead again, show it using the **Lead action** filter and choose **Active**. [Operator instructions](docs/operations.md#paste-new-leads-and-handle-duplicates)
+If **Outreach Status** shows **Already in Leads or archived**, use the original lead row. Add or correct the address in **Outreach email (AK)**. A changed address needs a new draft and a fresh approval. To work an archived lead again, show it using the **Lead action** filter and choose **Active**. [Operator instructions](docs/operations.md#paste-new-leads-and-handle-duplicates)
 
 ### Keyword fields
 
