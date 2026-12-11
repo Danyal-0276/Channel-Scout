@@ -11,6 +11,7 @@ from .pitches import video_packet
 
 SOURCE_LABEL = "Added by Abdullah"
 REGISTERED = "Registered — see Leads after sync"
+INLINE_KEY_PREFIX = "inline:"
 INTAKE_HEADER_ROW = 1004
 INTAKE_FIRST_ROW = 1005
 INTAKE_END_ROW = 2000
@@ -22,6 +23,9 @@ PUBLISHED_SOURCE = "CU"
 _VIDEO_ID = re.compile(r"[\w-]{11}\Z", flags=re.ASCII)
 _HANDLE = re.compile(r"@[\w.·-]{1,40}\Z")
 _CHANNEL_PARTS = "snippet,statistics,contentDetails,topicDetails"
+INLINE_INPUT_HEADER = ["Lead action", "Niche", "Channel Name", "Channel URL", "Channel ID",
+                       "Subscribers", "Country", "Email Source URL", "Last Upload Date",
+                       "Upload Status", "Outreach email"]
 
 
 def intake_ready(sheets):
@@ -33,6 +37,20 @@ def intake_ready(sheets):
         if error.code != "http_400":
             raise
         return False
+
+
+def table_intake_ready(sheets):
+    return sheets.rows("'Leads'!AA4:AK4") == [INLINE_INPUT_HEADER]
+
+
+def table_input(row):
+    cells = (row + [""] * 11)[:11]
+    if cells[4]:
+        return []
+    values = [str(cells[column]).strip() for column in (2, 10, 1, 3)]
+    if not any(values) or any(value.startswith("=") for value in values):
+        return []
+    return values
 
 
 def channel_locator(value):
@@ -127,47 +145,66 @@ def import_one(db, youtube, values, key, verify_input):
         return REGISTERED
     channel = resolve_channel(youtube, text(name, 150), locator, email, niche)
     channel_id = channel["id"]
-    if db.execute("SELECT 1 FROM channels WHERE id=%s", (channel_id,)).fetchone():
+    inline = key.startswith(INLINE_KEY_PREFIX)
+    existing = db.execute(
+        "SELECT sheet_synced, archive_reason, manual_intake_key FROM channels WHERE id=%s", (channel_id,)
+    ).fetchone()
+    if existing and (not inline or existing["sheet_synced"] or existing["archive_reason"] or existing["manual_intake_key"]):
         return "Already in Leads or archived — use the existing record"
     metadata = channel_metadata(youtube, channel)
     topics = channel.get("topicDetails", {}).get("topicCategories", [])
     public_topics = [unquote(urlsplit(topic).path.rsplit("/", 1)[-1]).replace("_", " ") for topic in topics]
     niche = text(niche or (public_topics[-1] if public_topics else ""), 100)
-    if not verify_input():
-        return None
-    if db.register_manual_lead(channel_id, metadata, email, niche, key):
-        return REGISTERED
+    with db.conn.transaction():
+        if inline:
+            db.lock_transaction("sync-sheets")
+        if not verify_input():
+            return None
+        if db.register_manual_lead(channel_id, metadata, email, niche, key):
+            return REGISTERED
     return "Already recorded or address on hold — check the existing record"
 
 
-def import_pasted_leads(db, sheets, youtube, report, *, deadline=None, limit=10):
-    if not intake_ready(sheets):
-        return
-    report["paste_area_checked"] = True
-    start = INTAKE_FIRST_ROW
-    rows = sheets.rows(f"'Leads'!{INTAKE_INPUTS}{start}:{INTAKE_KEY}{INTAKE_END_ROW}",
-                      params={"valueRenderOption": "FORMULA"})
+def import_rows(db, sheets, youtube, report, *, deadline, limit, bind=None):
+    inline = bind is not None
+    start = 5 if inline else INTAKE_FIRST_ROW
+    scan = "'Leads'!AA5:BH" if inline else f"'Leads'!{INTAKE_INPUTS}{start}:{INTAKE_KEY}{INTAKE_END_ROW}"
+    options = {"valueRenderOption": "FORMULA"}
+    rows = sheets.rows(scan, params=options)
     handled = 0
     for number, row in enumerate(rows, start):
-        values = [str(value).strip() for value in (row + [""] * 4)[:4]]
+        values = table_input(row) if inline else [str(value).strip() for value in (row + [""] * 4)[:4]]
         if not any(values):
             continue
         key = fingerprint("manual-lead-v1", values)
-        if len(row) >= 6 and row[5] == key:
+        if inline:
+            key = INLINE_KEY_PREFIX + key
+        receipt_column = 33 if inline else 5
+        if len(row) > receipt_column and row[receipt_column] == key:
             continue
         if handled >= limit or (deadline is not None and time.monotonic() >= deadline):
             break
         handled += 1
-        address = f"'Leads'!{INTAKE_INPUTS}{number}:CY{number}"
+        address = (f"'Leads'!AA{number}:AK{number}" if inline
+                   else f"'Leads'!{INTAKE_INPUTS}{number}:CY{number}")
 
         def still_current():
-            current = sheets.rows(address, params={"valueRenderOption": "FORMULA"})
-            return bool(current and [str(value).strip() for value in (current[0]+[""]*4)[:4]] == values)
+            current = sheets.rows(address, params=options)
+            if not current:
+                return False
+            found = table_input(current[0]) if inline else [str(value).strip() for value in (current[0] + [""] * 4)[:4]]
+            return found == values
 
         try:
             status = import_one(db, youtube, values, key, still_current)
             metric = "pasted_leads_registered" if status == REGISTERED else "pasted_leads_already_recorded"
             receipt = key
+            if inline and status == REGISTERED:
+                outcome = bind(number, key, values, still_current)
+                if outcome is None:
+                    report[metric] = report.get(metric, 0) + 1
+                    continue
+                status, metric = outcome, "pasted_leads_already_recorded"
         except ValueError as error:
             status, metric, receipt = str(error), "pasted_leads_need_input", key
         except ApiError as error:
@@ -178,5 +215,21 @@ def import_pasted_leads(db, sheets, youtube, report, *, deadline=None, limit=10)
             else:
                 status, metric, receipt = "YouTube unavailable — will retry", "pasted_leads_deferred", ""
         if status is not None and still_current():
-            sheets.put(f"'Leads'!{INTAKE_STATUS}{number}:{INTAKE_KEY}{number}", [[status, receipt]])
+            if inline:
+                sheets.put_batch([
+                    {"range": f"'Leads'!BA{number}", "values": [[status]]},
+                    {"range": f"'Leads'!BH{number}", "values": [[receipt]]},
+                ])
+            else:
+                sheets.put(f"'Leads'!{INTAKE_STATUS}{number}:{INTAKE_KEY}{number}", [[status, receipt]])
             report[metric] = report.get(metric, 0) + 1
+    return handled
+
+
+def import_pasted_leads(db, sheets, youtube, report, *, deadline=None, limit=10, bind=None):
+    if bind is not None and table_intake_ready(sheets):
+        report["lead_table_checked"] = True
+        limit -= import_rows(db, sheets, youtube, report, deadline=deadline, limit=limit, bind=bind)
+    if limit > 0 and intake_ready(sheets):
+        report["paste_area_checked"] = True
+        import_rows(db, sheets, youtube, report, deadline=deadline, limit=limit)
