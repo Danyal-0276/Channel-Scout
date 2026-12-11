@@ -9,6 +9,7 @@ from .integrations import (
     LEAD_LAST,
     RUN_HEADERS,
 )
+from .manual_intake import PUBLISHED_SOURCE, intake_ready
 
 MANUAL_EMAIL_HEADER = ["Channel ID", "Channel", "Manual outreach email"]
 INLINE_EMAIL_HEADER = ["Channel ID", "", "Outreach email"]
@@ -336,7 +337,7 @@ def lead_row(lead):
         lead["id"],
         data.get("title", ""),
         f"https://www.youtube.com/channel/{lead['id']}" if data else "",
-        ", ".join(sorted({match["niche"] for match in matches if match["niche"].strip()}))
+        lead.get("manual_niche") or ", ".join(sorted({match["niche"] for match in matches if match["niche"].strip()}))
         or lead.get("last_matched_niche") or "Uncategorized",
         ", ".join(sorted({match["query"] for match in matches})),
         ", ".join(sorted({match["mode"].title() + " search" for match in matches})),
@@ -395,7 +396,8 @@ def refresh_lead_action_filter(sheets):
     sheets.batch_update([{"setBasicFilter": {"filter": current}}])
 
 
-def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, existing_only=False):
+def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, existing_only=False,
+                publish_manual_intake=False):
     db.expire_metadata()
     leads = sheets.rows(f"'Leads'!A1:{LEAD_LAST}1")
     runs = sheets.rows("'Run Log'!A1:M1")
@@ -416,8 +418,10 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
     sheet_tab = next((tab for tab in sheets.metadata()["sheets"]
                       if tab["properties"]["title"] == "Leads"), None) if inline_approval else None
     independent_binding = bool(sheet_tab and sheets.has_protected_bindings(sheet_tab))
+    publish_manual_intake = publish_manual_intake and independent_binding and intake_ready(sheets)
     pending = db.pending_channels(
         limit, sheet_ids=list(lead_index), require_recent_upload=require_recent_upload, existing_only=existing_only,
+        manual_inline_ids=list(email_index) if publish_manual_intake else None,
     )
     new_leads = [lead for lead in pending if lead["id"] not in lead_index]
     existing = [lead for lead in pending if lead["id"] in lead_index]
@@ -510,6 +514,19 @@ def sync_sheets(db, sheets, limit, report, *, require_recent_upload=False, exist
             check_index.get(lead["id"]) != lead_index[lead["id"]] for lead in projected
         ):
             raise ApiError("sheets", "projection_verification_failed")
+    if publish_manual_intake:
+        manual = [lead for lead in pending if lead.get("manual_intake_key")
+                  and (not lead["archive_reason"] or lead["id"] in email_index)]
+        if manual:
+            sheets.put_batch([
+                {"range": f"'Leads'!{PUBLISHED_SOURCE}{lead_index[lead['id']]}", "values": [[lead["id"]]]}
+                for lead in manual
+            ])
+            append_inline_leads(
+                sheets, [lead["id"] for lead in manual], email_index, db=db,
+                approval_rows={lead["id"]: lead_row(lead) for lead in manual},
+                independent_binding=True,
+            )
     if email_rows is not None and not existing_only:
         if email_rows[0] in (INLINE_EMAIL_HEADER, ARCHIVE_INLINE_EMAIL_HEADER):
             append_inline_leads(
