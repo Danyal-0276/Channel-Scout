@@ -3,6 +3,7 @@
 from ..integrations import ApiError, INLINE_APPROVAL_EVIDENCE
 from .predicates import _OUTREACH_LEAD
 
+
 class DeliveryQueries:
     """Approval and send state using the shared session."""
 
@@ -121,6 +122,7 @@ class DeliveryQueries:
         ).fetchone()
 
     def claim(self, draft_id, days, cap):
+        """Reserve one delivery attempt after checking approval and capacity under the send lock."""
         with self.conn.transaction():
             self.lock_transaction("delivery")
             if self.delivery_hold(cap):

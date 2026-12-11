@@ -5,6 +5,7 @@ from .bindings import approval_cell, binding_cell
 from .lead_fields import lead_row
 from .rows import row_index
 
+
 def update_projected_leads(
     sheets, projected, lead_index, email_index, sheet_tab, inline_approval, independent_binding,
 ):

@@ -6,6 +6,7 @@ import pycountry
 
 from .values import place_text
 
+
 def search_topic(query: str, criteria: dict) -> str:
     country = pycountry.countries.get(alpha_2=criteria.get("country", ""))
     parts = [query]

@@ -6,6 +6,7 @@ from .sheet_schema import (
     INLINE_APPROVAL_PROTECTION, INLINE_BINDING_COLUMN, INLINE_BINDING_PROTECTION,
 )
 
+
 class SheetApprovals:
     """Approval reads using the Sheets client's credentials and ranges."""
 

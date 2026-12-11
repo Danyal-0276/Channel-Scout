@@ -3,6 +3,7 @@
 from ..domain import CHANNEL_ID, search_topic, text
 from .http import request
 
+
 class YouTube:
     def __init__(self, client, key, reserve):
         self.client, self.key, self.reserve = client, key, reserve

@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 from ..domain import URL, business_emails
 from .http import ApiError
 
+
 def public_contact_urls(description: str, hosts: set[str]) -> list[str]:
     result = []
     for address in URL.findall(description):

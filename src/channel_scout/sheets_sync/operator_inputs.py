@@ -8,6 +8,7 @@ from .layout import (
 )
 from .rows import row_index
 
+
 def legacy_email_rows(sheets):
     rows = sheets.rows("'Leads'!BI4:BK", params={"valueRenderOption": "FORMULA"})
     if not rows:

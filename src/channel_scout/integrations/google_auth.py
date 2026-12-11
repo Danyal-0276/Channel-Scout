@@ -9,6 +9,7 @@ from google.oauth2 import credentials, service_account
 from ..config import ConfigError
 from .http import ApiError
 
+
 class GoogleToken:
     def __init__(self, credential):
         self.credential = credential

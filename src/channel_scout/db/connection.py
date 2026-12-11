@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 
 from ..integrations import ApiError
 
+
 class DatabaseSession:
     """Shared PostgreSQL connection, advisory locks, and job accounting."""
 

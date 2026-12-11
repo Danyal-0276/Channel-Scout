@@ -12,6 +12,7 @@ from .draft_contacts import collect_contact
 from .draft_text import generate_draft
 from .evidence import channel_evidence, evidence_packet
 
+
 class DraftState(TypedDict, total=False):
     lead: dict
     email: str
@@ -132,6 +133,7 @@ def drafting_graph(
         channel_id = state["lead"]["id"]
         with db.conn.transaction():
             if personalized:
+                # Recheck the address and send state after generation, which can take time.
                 db.lock_transaction("delivery")
                 current = db.execute(
                     "SELECT contact_email,archive_reason FROM channels WHERE id=%s FOR UPDATE",

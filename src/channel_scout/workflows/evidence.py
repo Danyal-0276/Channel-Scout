@@ -4,6 +4,7 @@ import re
 
 from ..domain import BUSINESS_EMAIL, URL, place_text, text
 
+
 def evidence_packet(description):
     clean = BUSINESS_EMAIL.sub(
         "[address removed]", URL.sub("[link removed]", description)

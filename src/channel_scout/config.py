@@ -1,3 +1,5 @@
+"""Load environment overrides and build credential-safe runtime configuration."""
+
 import os
 from pathlib import Path
 

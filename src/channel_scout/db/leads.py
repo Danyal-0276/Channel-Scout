@@ -4,6 +4,7 @@ from psycopg.types.json import Jsonb
 
 from ..integrations import ApiError
 
+
 class LeadQueries:
     """Lead acquisition and state changes using the shared session."""
 

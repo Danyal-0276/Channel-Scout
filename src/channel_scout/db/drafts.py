@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from ..integrations import ApiError
 from .predicates import _OUTREACH_LEAD
 
+
 class DraftQueries:
     """Draft persistence and projection queries using the shared session."""
 

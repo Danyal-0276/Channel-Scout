@@ -10,6 +10,7 @@ from ..sheets_sync import (
     INLINE_EMAIL_HEADER, manual_email_rows, manual_email_value,
 )
 
+
 def decisions(rows):
     approved = {}
     blocked = set()

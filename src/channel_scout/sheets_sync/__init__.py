@@ -15,6 +15,7 @@ from .rows import append_leads as _append_leads
 from .rows import row_index, upsert_row
 from .sync import sync_sheets
 
+
 def append_leads(sheets, leads, index):
     """Append rendered lead rows and update the caller's channel index."""
     return _append_leads(sheets, leads, index, lead_row)

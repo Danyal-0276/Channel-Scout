@@ -4,6 +4,7 @@ from ..integrations import ApiError, INLINE_APPROVAL_HEADER, INLINE_BINDING_COLU
 from .layout import INLINE_EMAIL_FORMULA, INLINE_EMAIL_FORMULAS, INLINE_OUTREACH_STATUS_FORMULA, _VIEW_ROW
 from .operator_inputs import manual_email_rows
 
+
 def approval_cell(data):
     draft_id, token = data[20:22] if data else ("", "")
     cell = {"userEnteredValue": {"stringValue": "Not approved"}}
@@ -56,6 +57,7 @@ def inline_lead_row(
 
 def bind_pasted_lead(db, sheets, number, key, values, still_current):
     with db.conn.transaction():
+        # Claim this visible row under the same lock used by scheduled Sheets sync.
         db.lock_transaction("sync-sheets")
         lead = db.execute(
             "SELECT id, archive_reason FROM channels WHERE manual_intake_key=%s", (key,)

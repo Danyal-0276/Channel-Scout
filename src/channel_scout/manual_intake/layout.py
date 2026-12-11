@@ -3,41 +3,33 @@
 from ..integrations import ApiError
 
 SOURCE_LABEL = "Added by Abdullah"
-
-
 REGISTERED = "Registered — see Leads after sync"
-
-
 INLINE_KEY_PREFIX = "inline:"
 
-
+# Older workbooks keep this side range as a queue for any remaining pasted rows.
 INTAKE_HEADER_ROW = 1004
-
-
 INTAKE_FIRST_ROW = 1005
-
-
 INTAKE_END_ROW = 2000
-
-
 INTAKE_HEADERS = ["Channel name", "Outreach email", "Niche (optional)", "YouTube link or @handle", "Import status"]
-
-
 INTAKE_INPUTS = "CV"
-
-
 INTAKE_STATUS = "CZ"
-
-
 INTAKE_KEY = "DA"
-
-
 PUBLISHED_SOURCE = "CU"
 
-
-INLINE_INPUT_HEADER = ["Lead action", "Niche", "Channel Name", "Channel URL", "Channel ID",
-                       "Subscribers", "Country", "Email Source URL", "Last Upload Date",
-                       "Upload Status", "Outreach email"]
+# The main Leads table uses the installed AA:AK header to identify editable inputs.
+INLINE_INPUT_HEADER = [
+    "Lead action",
+    "Niche",
+    "Channel Name",
+    "Channel URL",
+    "Channel ID",
+    "Subscribers",
+    "Country",
+    "Email Source URL",
+    "Last Upload Date",
+    "Upload Status",
+    "Outreach email",
+]
 
 
 def intake_ready(sheets):

@@ -7,6 +7,7 @@ from ..domain import OUTREACH_START_HOUR, OUTREACH_TIMEZONE
 from ..integrations import ApiError
 from .approvals import decisions, reviewed_snapshot
 
+
 def outreach_window_open(now=None):
     zone = ZoneInfo(OUTREACH_TIMEZONE)
     pakistan_time = datetime.now(zone) if now is None else now.astimezone(zone)

@@ -3,6 +3,7 @@
 from ..config import ConfigError
 from ..domain import BUSINESS_EMAIL, URL, text
 
+
 def find_tab(sheets, title):
     return next(
         (

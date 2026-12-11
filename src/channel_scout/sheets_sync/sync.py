@@ -12,6 +12,7 @@ from .projection import update_projected_leads
 from .rows import append_leads, row_index
 from .run_log import sync_run_log
 
+
 def sync_sheets(
     db,
     sheets,
@@ -29,6 +30,7 @@ def sync_sheets(
         raise ApiError("sheets", "run_setup_sheets_or_repair_headers")
     lead_index = row_index(sheets.rows(f"'Leads'!A2:{LEAD_LAST}"))
     email_rows, email_index = manual_email_rows(sheets)
+    # Apply the operator's latest edits before selecting the rows to project back.
     report["lead_actions_synced"] = report.get(
         "lead_actions_synced", 0
     ) + import_lead_actions(db, email_rows, email_index)

@@ -11,6 +11,7 @@ from .layout import (
 )
 from .youtube import channel_metadata, resolve_channel
 
+
 def import_one(db, youtube, values, key, verify_input):
     name, address, niche, locator = values
     if any(value.startswith("=") for value in values):
@@ -46,6 +47,7 @@ def import_one(db, youtube, values, key, verify_input):
 
 
 def import_rows(db, sheets, youtube, report, *, deadline, limit, bind=None):
+    """Process new or edited entries and record a receipt for the inputs we read."""
     inline = bind is not None
     start = 5 if inline else INTAKE_FIRST_ROW
     scan = "'Leads'!AA5:BH" if inline else f"'Leads'!{INTAKE_INPUTS}{start}:{INTAKE_KEY}{INTAKE_END_ROW}"
@@ -59,6 +61,7 @@ def import_rows(db, sheets, youtube, report, *, deadline, limit, bind=None):
         key = fingerprint("manual-lead-v1", values)
         if inline:
             key = INLINE_KEY_PREFIX + key
+        # An edit changes the fingerprint and lets the next run reconsider the row.
         receipt_column = 33 if inline else 5
         if len(row) > receipt_column and row[receipt_column] == key:
             continue

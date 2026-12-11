@@ -2,6 +2,7 @@
 
 from ..integrations import ApiError, LEAD_LAST
 
+
 def row_index(rows, first=2):
     index = {}
     for number, row in enumerate(rows, first):

@@ -2,6 +2,7 @@
 
 from ..domain import OUTREACH_WINDOW_LABEL
 
+
 def default_settings_rows(tabs):
     return [
         ("Setting", "Value", "Notes"),

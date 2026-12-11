@@ -7,14 +7,10 @@ BUSINESS_EMAIL = re.compile(
     r"(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)*\.[A-Z]{2,24}(?![\w-])",
     re.I | re.ASCII,
 )
-
-
 BUSINESS_CONTEXT = re.compile(
     r"\b(business|contact|inquiries|enquiries|sponsor\w*|collab\w*|partnership\w*)\b",
     re.I,
 )
-
-
 URL = re.compile(r"https?://[^\s<>\x22]+", re.I)
 
 

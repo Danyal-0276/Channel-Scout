@@ -7,6 +7,7 @@ from random import uniform
 
 import httpx
 
+
 class ApiError(Exception):
     def __init__(self, service: str, code: str, retryable=False, delay=0, status=0):
         self.service, self.code = service, code

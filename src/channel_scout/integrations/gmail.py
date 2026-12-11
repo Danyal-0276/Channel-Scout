@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from .http import request
 
+
 class Gmail:
     def __init__(self, client, token, sender):
         self.client, self.token, self.sender = client, token, sender

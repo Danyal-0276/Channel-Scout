@@ -3,6 +3,7 @@
 from .http import ApiError, request
 from .sheet_schema import KEYWORD_HEADERS, KEYWORD_LAST, LEAD_HEADERS, LEAD_LAST, PRIORITY_FILLS, RUN_HEADERS
 
+
 class SheetSetup:
     """Workbook setup operations using the Sheets client's transport."""
 

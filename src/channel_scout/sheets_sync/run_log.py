@@ -4,6 +4,7 @@ import json
 
 from .rows import row_index, upsert_row
 
+
 def sync_run_log(db, sheets, limit, report):
     run_index = row_index(sheets.rows("'Run Log'!A2:M"))
     for run in db.pending_runs(limit):

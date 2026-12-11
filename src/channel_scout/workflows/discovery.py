@@ -9,6 +9,7 @@ from ..domain import as_time, business_emails, classify, location_result, text
 from ..integrations import ApiError
 from ..pitches import video_packet
 
+
 class DiscoveryState(TypedDict, total=False):
     keyword: dict
     pages: int

@@ -146,9 +146,23 @@ Once the database and credentials are configured, run this discovery-to-draft ch
 
 <h2 align="center">Project layout and verification</h2>
 
-| Path | What’s there |
+The application code lives in `src/channel_scout`. The package entry points still support `channel-scout`, `python -m channel_scout.cli`, and the imports used by the operational scripts.
+
+| Source area | Where to start |
 | --- | --- |
-| [`src/channel_scout/`](src/channel_scout/) | CLI, LangGraph workflows, API clients, Sheets sync, and delivery rules |
+| [`cli/`](src/channel_scout/cli/) | `arguments.py` defines flags, `entrypoint.py` dispatches commands, and `scheduled.py` coordinates jobs and their runtime budgets. |
+| [`workflows/`](src/channel_scout/workflows/) | `discovery.py` and `drafting.py` define the LangGraph graphs. The cycle modules select work, and the drafting modules handle contacts, evidence, and copy. |
+| [`manual_intake/`](src/channel_scout/manual_intake/) | `importer.py` checks pasted Leads rows. `youtube.py` resolves a channel reference and reads its public uploads. |
+| [`sheets_sync/`](src/channel_scout/sheets_sync/) | `sync.py` reconciles Sheets and PostgreSQL. `operator_inputs.py` reads human edits, `bindings.py` sets protected approval bindings, and `projection.py` updates drafts and their bindings together. |
+| [`operator_settings/`](src/channel_scout/operator_settings/) | Reads the operator controls and defines the default Settings tab instructions and formatting. |
+| [`outreach/`](src/channel_scout/outreach/) | `approvals.py` checks the exact reviewed recipient and draft. `sender.py` handles the nightly send window, delivery claims, and retry outcomes. |
+| [`db/`](src/channel_scout/db/) | `connection.py` manages the PostgreSQL session and locks. `leads.py`, `drafts.py`, and `delivery.py` group the corresponding queries behind the `Database` interface. |
+| [`integrations/`](src/channel_scout/integrations/) | Provider clients for YouTube, Sheets, Gmail, and drafting models, with shared HTTP retry and error handling. |
+| [`domain/`](src/channel_scout/domain/) | Common keyword, location, lead selection, contact, and draft validation rules. |
+| [`config.py`](src/channel_scout/config.py) and [`pitches.py`](src/channel_scout/pitches.py) | Runtime configuration and Abdullah’s outreach examples and pitch selection rules. |
+
+| Supporting files | What’s there |
+| --- | --- |
 | [`migrations/`](migrations/) | PostgreSQL schema and versioned updates, including archiving and pasted-lead tracking |
 | [`scripts/`](scripts/) | Workbook setup, Render and Windows jobs, approval menu, and model evaluation |
 | [`tests/`](tests/) and [`evals/`](evals/) | Regression tests and synthetic drafting cases |

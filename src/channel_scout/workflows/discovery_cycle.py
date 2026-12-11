@@ -7,6 +7,7 @@ from ..domain import fingerprint, parse_keywords
 from ..integrations import ApiError, KEYWORD_LAST
 from .discovery import discovery_graph
 
+
 def run_discovery(
     db, sheets, youtube, activity_enabled, limit, report, *, rolling=False, now=None
 ):

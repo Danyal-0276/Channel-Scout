@@ -6,6 +6,7 @@ from ..domain import business_emails, fingerprint
 from ..integrations import ApiError, SYSTEM_PROMPT, public_contact_urls
 from .evidence import channel_evidence
 
+
 def collect_contact(state, *, db, primary, fallback, offer, hosts, fetch, sender_name):
     lead = state["lead"]
     if lead.get("contact_status") == "Manual contact":

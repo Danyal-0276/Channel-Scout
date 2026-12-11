@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .contacts import BUSINESS_EMAIL, URL
 from .values import place_text
 
+
 class DraftOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["draft", "abstain"]

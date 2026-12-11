@@ -7,8 +7,6 @@ import pycountry
 from .values import fingerprint, text
 
 DEFAULT_EXCLUSIONS = ("BD", "IN", "PK")
-
-
 COUNTRY_ALIASES = {
     "uk": "GB",
     "uae": "AE",

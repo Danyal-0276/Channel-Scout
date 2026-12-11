@@ -10,6 +10,7 @@ from ..integrations import ApiError
 from ..pitches import angle, client_example, template
 from .evidence import grounded_opening
 
+
 def manual_template(channel, sender_name):
     channel = text(
         channel.replace("[address removed]", "").replace("[link removed]", ""), 100

@@ -3,6 +3,7 @@
 from ..integrations import request
 from .guide import default_settings_rows
 
+
 def setup_settings(sheets):
     tabs = {
         tab["properties"]["title"]: tab["properties"]["sheetId"]

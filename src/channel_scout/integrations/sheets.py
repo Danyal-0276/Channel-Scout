@@ -8,6 +8,7 @@ from .http import ApiError, request
 from .sheet_approvals import SheetApprovals
 from .sheet_setup import SheetSetup
 
+
 class Sheets(SheetSetup, SheetApprovals):
     """Sheets transport with workbook setup and protected approval operations."""
 

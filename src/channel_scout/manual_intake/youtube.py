@@ -7,11 +7,7 @@ from ..domain import CHANNEL_ID, business_emails, text
 from ..pitches import video_packet
 
 _VIDEO_ID = re.compile(r"[\w-]{11}\Z", flags=re.ASCII)
-
-
 _HANDLE = re.compile(r"@[\w.·-]{1,40}\Z")
-
-
 _CHANNEL_PARTS = "snippet,statistics,contentDetails,topicDetails"
 
 
