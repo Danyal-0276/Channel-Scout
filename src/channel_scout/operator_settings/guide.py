@@ -2,6 +2,12 @@
 
 from ..domain import OUTREACH_WINDOW_LABEL
 
+SEARCH_PROFILES_NOTE = (
+    "Separate phrases and countries with commas or line breaks. For Country, use names or codes "
+    "(USA, UK, Poland, Australia). Each phrase runs separately for each country. Use separate "
+    "rows for different cities or filters."
+)
+
 
 def default_settings_rows(tabs):
     return [
@@ -46,7 +52,7 @@ def default_settings_rows(tabs):
         (
             "Search profiles",
             f'=HYPERLINK("#gid={tabs["Keywords"]}","Open Keywords")',
-            "Separate search phrases with commas or line breaks. All phrases in a row share the niche, search mode, format, and filters.",
+            SEARCH_PROFILES_NOTE,
         ),
         (
             "Default subscriber range",

@@ -2,12 +2,12 @@
 
 ## Set up a search
 
-In `Keywords`, add a niche and one or more search phrases, then enable the row. Separate phrases with commas or line breaks. Each phrase is searched separately using the same niche, search mode, and filters. Add optional criteria to the same row. Duplicate the row to run the same keyword for a different area.
+In `Keywords`, add a niche and one or more search phrases, then enable the row. Separate phrases and countries with commas or line breaks. Each phrase runs as a separate search for each country. All searches on the row share the same niche, search mode, and filters. Use separate rows when countries need different filters.
 
 | Field | How it works |
 | --- | --- |
-| Country | Enter a country name or code, such as `Canada` or `CA`. Leave blank for any country. |
-| City / Town | Enter a place such as `Toronto`. For names shared by multiple places, enter the city and region as published by the creator and include the country. |
+| Country | Enter full names or codes, such as `USA, UK, Poland, Australia`. Names and codes can be mixed. Leave blank for no country target. |
+| City / Town | Enter a place such as `Toronto`. The same city is used for every country on the row. Use separate rows for different cities. For names shared by multiple places, enter the city and region as published by the creator and include the country. |
 | Location Policy | `Review uncertain` is the default. It keeps ambiguous matches in Needs Review. `Confirmed only` excludes them. |
 | Min Subscribers and Max Subscribers | Blank uses 1,000 through 1,000,000 inclusive. Enter whole numbers to broaden or tighten the range. Hidden counts go to review. |
 | Excluded Countries | Blank uses `BD, IN, PK` except for the country explicitly targeted by that row. Enter comma-separated names or codes to choose your own list, or enter `None` to remove the default exclusions. |

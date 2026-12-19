@@ -1,7 +1,15 @@
-"""Create and format Settings when a workbook does not already have the operator tab."""
+"""Install Settings or refresh its search guidance in an existing workbook."""
 
 from ..integrations import request
-from .guide import default_settings_rows
+from .guide import SEARCH_PROFILES_NOTE, default_settings_rows
+
+
+def refresh_search_profiles_note(sheets):
+    for index, row in enumerate(sheets.rows("'Settings'!A:C"), start=1):
+        if row and row[0] == "Search profiles":
+            if len(row) < 3 or row[2] != SEARCH_PROFILES_NOTE:
+                sheets.put(f"'Settings'!C{index}", [[SEARCH_PROFILES_NOTE]])
+            return
 
 
 def setup_settings(sheets):
@@ -10,6 +18,7 @@ def setup_settings(sheets):
         for tab in sheets.metadata().get("sheets", [])
     }
     if "Settings" in tabs:
+        refresh_search_profiles_note(sheets)
         return tabs["Settings"]
     sheet_id = max(tabs.values(), default=0) + 1
     rows = default_settings_rows(tabs)
