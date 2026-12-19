@@ -28,6 +28,18 @@ def country_code(value: str) -> str:
         raise ValueError("unrecognized country") from None
 
 
+def target_countries(value: str) -> list[str]:
+    try:
+        return [country_code(value)]
+    except ValueError:
+        if not re.search(r"[,\r\n]", value):
+            raise
+    entries = [entry for entry in re.split(r"[,\r\n]+", value) if entry.strip()]
+    if not entries:
+        raise ValueError("unrecognized country")
+    return list(dict.fromkeys(country_code(entry) for entry in entries))
+
+
 def subscriber_bound(value, default):
     if value is None or str(value).strip() == "":
         return default
@@ -108,22 +120,28 @@ def parse_keywords(rows: list[list]) -> tuple[list[dict], int]:
             invalid += 1
             continue
         try:
-            criteria = read_criteria(row)
+            countries = target_countries(str(row.get("country") or ""))
+            criteria_by_country = [
+                read_criteria({**row, "country": country}) for country in countries
+            ]
         except ValueError:
             invalid += 1
             continue
         target = text(row.get("target format"), 60)
         for query in queries:
             identity = (niche.casefold(), query.casefold(), mode)
-            key = (
-                fingerprint(*identity, criteria) if criteria else fingerprint(*identity)
-            )
-            records[key] = dict(
-                id=key,
-                niche=niche,
-                query=query,
-                mode=mode,
-                target_format=target,
-                criteria=criteria,
-            )
+            for criteria in criteria_by_country:
+                key = (
+                    fingerprint(*identity, criteria)
+                    if criteria
+                    else fingerprint(*identity)
+                )
+                records[key] = dict(
+                    id=key,
+                    niche=niche,
+                    query=query,
+                    mode=mode,
+                    target_format=target,
+                    criteria=criteria,
+                )
     return list(records.values()), invalid

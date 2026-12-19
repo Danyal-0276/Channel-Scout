@@ -63,7 +63,7 @@ If **Outreach Status** shows **Already in Leads or archived**, use the original 
 | **Enabled** | `TRUE` or `Yes` runs the row. `FALSE`, `No`, or blank skips it. |
 | **Search Mode** | **Channel** searches for channels directly and is the default. **Video** searches videos and collects their creator channels. |
 | **Target Format** | Optional preference such as `Podcast`, `Interview`, or `Tutorial`. It is recorded for review. |
-| **Country** and **City / Town** | Leave both blank for no target area. Enter a country name or code for a nationwide search. Add a city or town for local targeting. |
+| **Country** and **City / Town** | Enter country names or codes, such as `USA, UK, Poland, Australia`. Use commas or line breaks. Each phrase is searched separately for each country. A city applies to all countries on the row. Use separate rows for different cities or filters. Leave both fields blank for no target area. |
 | **Location Policy** | **Review uncertain** is the default and sends ambiguous matches to review. **Confirmed only** excludes them. |
 | **Min Subscribers** and **Max Subscribers** | Blank uses 1,000 through 1,000,000 inclusive. Enter whole numbers to override either bound. |
 | **Excluded Countries** | Blank uses `BD, IN, PK` with an exception for the explicitly targeted country. Enter a comma-separated custom list or `None` to clear the default exclusions. |

@@ -84,6 +84,45 @@ def test_one_niche_row_can_queue_multiple_independent_searches():
     assert records[0]["criteria"]["min_subscribers"] == 500
 
 
+def test_each_phrase_searches_each_country_with_the_same_filters():
+    records, invalid = parse_keywords(
+        [
+            HEADERS,
+            ["Tech", "Reviews, Tutorials", True, "USA, UK\nPoland, Australia, US",
+             "", "Confirmed only", 500, 50_000],
+            ["Tech", "Reviews", True, "United States", "", "Confirmed only", 500, 50_000],
+        ]
+    )
+
+    assert invalid == 0
+    assert [(record["query"], record["criteria"]["country"]) for record in records] == [
+        (query, country)
+        for query in ("Reviews", "Tutorials")
+        for country in ("US", "GB", "PL", "AU")
+    ]
+    assert [search_topic(row["query"], row["criteria"]) for row in records[:4]] == [
+        "Reviews United States", "Reviews United Kingdom", "Reviews Poland", "Reviews Australia"
+    ]
+    for record in records:
+        assert record["criteria"]["min_subscribers"] == 500
+        assert record["criteria"]["max_subscribers"] == 50_000
+        assert record["criteria"]["location_policy"] == "confirmed only"
+
+
+def test_invalid_country_list_does_not_partially_enable_a_row():
+    records, invalid = parse_keywords(
+        [
+            HEADERS,
+            ["Tech", "Reviews", True, "USA, autrailia"],
+            ["Tech", "Reviews", True, "USA, UK", "", "", "", "", "GB"],
+            ["Tech", "Reviews", True, "Korea, Republic of"],
+        ]
+    )
+
+    assert invalid == 2
+    assert [row["criteria"]["country"] for row in records] == ["KR"]
+
+
 def test_explicit_country_can_replace_a_default_exclusion():
     records, invalid = parse_keywords(
         [

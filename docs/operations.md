@@ -52,7 +52,7 @@ Use `scripts/register-jobs.ps1 -IncludeSending` for the sender. It checks every 
 
 The sender processes one message at a time and defaults to at most five attempts per scheduled check. Use `OUTREACH_PER_RUN_CAP` to adjust that batch within the nightly cap. **Outreach Status** shows whether a draft is waiting for the next check or the nightly cap, or whether Gmail rejected the attempt. An explicit Gmail throttling response holds the queue until the next nightly window or a longer provider-specified delay. Each draft has at most three attempts across separate nights. Timeout and ambiguous responses go to **Needs Review** for reconciliation before any further attempt.
 
-`setup-sheets` adds Settings as the first tab. Edit the yellow value cells to change the sender sign-off, offer, call to action or job toggles. Individual search criteria remain on Keywords. Setting a job to No pauses that job at its next start. Existing drafts retain their review versions until a new draft is produced. Use `draft --refresh` to reconsider pending drafts when you change the outreach profile.
+`setup-sheets` adds Settings as the first tab or refreshes the Search profiles note on an existing Settings tab. Edit the yellow value cells to change the sender sign-off, offer, call to action or job toggles. Individual search criteria remain on Keywords. Setting a job to No pauses that job at its next start. Existing drafts retain their review versions until a new draft is produced. Use `draft --refresh` to reconsider pending drafts when you change the outreach profile.
 
 ### Paste new leads and handle duplicates
 
